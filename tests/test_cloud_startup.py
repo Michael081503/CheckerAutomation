@@ -17,6 +17,7 @@ class CloudStartupTests(unittest.TestCase):
             from pathlib import Path
             from unittest.mock import patch
 
+            import auto_match
             import checker
             import web_checker
             from streamlit.testing.v1 import AppTest
@@ -101,6 +102,13 @@ class CloudStartupTests(unittest.TestCase):
             if sys.argv[1] == "previous-cimb-email":
                 checker.COMPARISON_VERSION = 14
                 web_checker.AUTO_DETECTION_VERSION = 22
+            if sys.argv[1] == "previous-blast-matching":
+                checker.COMPARISON_VERSION = 15
+                web_checker.AUTO_DETECTION_VERSION = 23
+                auto_match.infer_layout = outdated_detector
+            if sys.argv[1] == "previous-headerless-matching":
+                checker.COMPARISON_VERSION = 16
+                web_checker.AUTO_DETECTION_VERSION = 24
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -112,8 +120,9 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 23
-                assert checker.COMPARISON_VERSION == 15
+                assert web_checker.AUTO_DETECTION_VERSION == 25
+                assert checker.COMPARISON_VERSION == 17
+                assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
                 # Healthy modules and the completed result survive normal reruns.
@@ -125,7 +134,13 @@ class CloudStartupTests(unittest.TestCase):
                 assert web_checker.prepare_uploaded_check is detect
                 assert app.session_state["check_run"] is run
         """)
-        for cached in ("engine-and-adapter", "adapter-only", "previous-comparison", "previous-endorsement", "previous-regular", "previous-hsbc-titles", "previous-excel-dimensions", "previous-optional-identifiers", "previous-generic-matching", "previous-salad-email", "previous-balance-viber", "previous-discount-export", "previous-hsbc-sms-discount", "previous-blank-database-keys", "previous-cimb", "previous-cimb-email"):
+        earlier_releases = ("engine-and-adapter", "adapter-only", "previous-comparison", "previous-endorsement",
+                            "previous-regular", "previous-hsbc-titles", "previous-excel-dimensions",
+                            "previous-optional-identifiers", "previous-generic-matching", "previous-salad-email",
+                            "previous-balance-viber", "previous-discount-export", "previous-hsbc-sms-discount",
+                            "previous-blank-database-keys", "previous-cimb", "previous-cimb-email",
+                            "previous-blast-matching", "previous-headerless-matching")
+        for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(
                     [sys.executable, "-c", script, cached], cwd=root,

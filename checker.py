@@ -15,7 +15,7 @@ from typing import Callable, Iterable
 from openpyxl import Workbook, load_workbook
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 15
+COMPARISON_VERSION = 17
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -430,7 +430,8 @@ def _is_datagrid_total(headers: list[str], records: list[tuple[int, tuple]]) -> 
 
 
 def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
-           headers_only: bool = False, allow_unnamed_headers: bool = False) -> Table:
+           headers_only: bool = False, allow_unnamed_headers: bool = False,
+           allow_single_column: bool = False) -> Table:
     iterator = iter(rows)
     first = next(iterator, None)
     if first is None:
@@ -445,7 +446,7 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
                 records.append((number, values))
         if not records:
             raise ValueError(f"{path.name}: the selected sheet is empty.")
-        if width < 2:
+        if width < 2 and not allow_single_column:
             raise ValueError(f"{path.name}: headerless files need at least two columns; CHCODE must be in column B.")
         from openpyxl.utils import get_column_letter
         headers = ["CHCODE" if index == 2 else f"Column {get_column_letter(index)}"
@@ -515,7 +516,8 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
 
 
 def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = False,
-               has_headers: bool = True, allow_unnamed_headers: bool = False) -> Table:
+               has_headers: bool = True, allow_unnamed_headers: bool = False,
+               allow_single_column: bool = False) -> Table:
     path = Path(path)
     _validate(path)
     if path.suffix.lower() == ".csv":
@@ -545,7 +547,7 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
         reader = csv.reader(io.StringIO(contents, newline=""), dialect, delimiter=delimiter,
                             quotechar='"', doublequote=True)
         return _table(path, "CSV", reader, has_headers=has_headers, headers_only=headers_only,
-                      allow_unnamed_headers=allow_unnamed_headers)
+                      allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
     book = load_workbook(path, read_only=True, data_only=True)
     try:
         selected = sheet or book.sheetnames[0]
@@ -558,7 +560,7 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
         worksheet.reset_dimensions()
         reader = worksheet.iter_rows(values_only=True)
         return _table(path, selected, reader, has_headers=has_headers, headers_only=headers_only,
-                      allow_unnamed_headers=allow_unnamed_headers)
+                      allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
     finally:
         book.close()
 
@@ -878,6 +880,8 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
         options.allow_missing_flow_stage and source.has_headers and not find_header(target.headers, "FLOW_STAGE")
         or is_datagrid_pl_viber_pair(target.headers, table.headers, source.column, database.column)
         or is_hsbc_sms_discount_blast(target.headers)) else "")
+    if source.database_column and required_phone and all(item.file_column != required_phone for item in mappings):
+        required_phone = ""
     phone_position = target.headers.index(required_phone) if required_phone else None
     database_signatures = {}
     exact = {}
@@ -989,7 +993,8 @@ def check_files(database: Source, files: list[Source], options: Options,
             if not source.has_headers and not options.mapped_fields:
                 raise ValueError("Headerless files support uploaded-row checks only. Choose Validate uploaded rows.")
             target = read_table(source.path, source.sheet, has_headers=source.has_headers,
-                                allow_unnamed_headers=source.allow_unnamed_headers)
+                                allow_unnamed_headers=source.allow_unnamed_headers,
+                                allow_single_column=not source.has_headers and source.column == "Column A")
             result.headers = target.headers
             if source.column not in target.headers:
                 raise ValueError(f"Match column '{source.column}' no longer exists.")
@@ -1088,9 +1093,7 @@ def check_files(database: Source, files: list[Source], options: Options,
             if (options.mapped_fields and options.allow_missing_flow_stage and source.has_headers
                     and not find_header(target.headers, "FLOW_STAGE") and phone_column(target.headers)
                     and not phone_column(table.headers)
-                    and not (source.database_column and source.mappings is not None
-                             and any(item.file_column == phone_column(target.headers)
-                                     for item in source.mappings))):
+                    and not (source.database_column and source.mappings is not None)):
                 raise ValueError("The file has no FLOW_STAGE and contains phone numbers, but the database has no supported phone column.")
             if (options.mapped_fields and result.flow_stage_required
                     and not find_header(target.headers, "FLOW_STAGE")

@@ -218,6 +218,87 @@ class AutoDetectionTests(unittest.TestCase):
                 finally:
                     book.close()
 
+    def test_headerless_lookup_uses_distinct_hits_in_column_a_or_c(self):
+        for make_upload, suffix in ((csv_upload, "csv"), (xlsx_upload, "xlsx")):
+            for position, column in ((0, "Column A"), (2, "Column C")):
+                with self.subTest(format=suffix, column=column):
+                    rows = []
+                    for identifier in ("00123", "00999", "", "456"):
+                        row = ["Campaign value", "00123", "Campaign value"]
+                        row[position] = identifier
+                        rows.append(row)
+                    upload = make_upload(f"raw.{suffix}", rows)
+                    prepared = prepare_uploaded_check(database_upload(), [upload])
+                    self.assert_prepared(prepared)
+                    self.assertIsNone(prepared.files[0].inspection.header_row)
+                    result = run_prepared_check(prepared).results[0]
+                    self.assertEqual(result.error, "")
+                    self.assertFalse(result.source.has_headers)
+                    self.assertEqual(result.source.column, column)
+                    self.assertEqual(result.mappings, [ColumnMapping(column, "CHCODE")])
+                    self.assertEqual([record[:3] for record in result.records], [
+                        (1, "MATCHED", "2"), (2, "NOT FOUND", ""),
+                        (3, "BLANK KEY", ""), (4, "MATCHED", "3"),
+                    ])
+                    self.assertEqual(result.records[0][3], tuple(rows[0]))
+
+    def test_headerless_single_column_with_database_matches_is_accepted_automatically(self):
+        for make_upload, suffix in ((csv_upload, "csv"), (xlsx_upload, "xlsx")):
+            with self.subTest(format=suffix):
+                upload = make_upload(f"single.{suffix}", [["00123"], ["00999"], ["456"]])
+                prepared = prepare_uploaded_check(database_upload(), [upload])
+                self.assert_prepared(prepared)
+                self.assertIsNone(prepared.files[0].inspection.header_row)
+                result = run_prepared_check(prepared).results[0]
+                self.assertEqual(result.error, "")
+                self.assertFalse(result.source.has_headers)
+                self.assertEqual(result.source.column, "Column A")
+                self.assertEqual([record[:3] for record in result.records], [
+                    (1, "MATCHED", "2"), (2, "NOT FOUND", ""), (3, "MATCHED", "3"),
+                ])
+
+    def test_headerless_lookup_with_generic_database_keeps_unknown_first_row(self):
+        database = csv_upload("customers.csv", [
+            ["Customer ID", "Name"], ["C001", "Alice"], ["C002", "Bob"],
+        ])
+        upload = csv_upload("raw.csv", [["C099-ID", "Unknown"], ["C001", "First"], ["C002", "Second"]])
+        prepared = prepare_uploaded_check(database, [upload])
+        self.assert_prepared(prepared)
+        result = run_prepared_check(prepared).results[0]
+        self.assertEqual(result.error, "")
+        self.assertFalse(result.source.has_headers)
+        self.assertEqual((result.source.column, result.database_match_column), ("Column A", "Customer ID"))
+        self.assertEqual([record[:3] for record in result.records], [
+            (1, "NOT FOUND", ""), (2, "MATCHED", "2"), (3, "MATCHED", "3"),
+        ])
+
+    def test_headerless_lookup_can_use_an_alternate_database_identifier(self):
+        database = xlsx_upload("database.xlsx", [
+            ["CHCODE", "Account ID"], ["00123", "A001"], ["456", "A002"],
+        ])
+        upload = xlsx_upload("raw.xlsx", [["A002", "Note"], ["A001", "Other note"]])
+        prepared = prepare_uploaded_check(database, [upload])
+        self.assert_prepared(prepared)
+        self.assertEqual(prepared.database.column, "CHCODE")
+        result = run_prepared_check(prepared).results[0]
+        self.assertEqual(result.error, "")
+        self.assertFalse(result.source.has_headers)
+        self.assertEqual(result.mappings, [ColumnMapping("Column A", "Account ID")])
+        self.assertEqual(result.database_match_column, "Account ID")
+        self.assertEqual([record[:3] for record in result.records], [(1, "MATCHED", "3"), (2, "MATCHED", "2")])
+
+    def test_ambiguous_headerless_lookup_is_reported_and_next_blast_still_runs(self):
+        ambiguous = csv_upload("ambiguous.csv", [["00123", "456"], ["456", "00123"]])
+        valid = csv_upload("next.csv", [["Note", "00123"], ["Other note", "456"]])
+        prepared = prepare_uploaded_check(database_upload(), [ambiguous, valid])
+        self.assertEqual(prepared.database_error, "")
+        self.assertRegex(prepared.files[0].error, "(?i)ambiguous")
+        self.assertEqual(prepared.files[1].error, "")
+        run = run_prepared_check(prepared)
+        self.assertEqual(run.results[0].verdict, "ERROR")
+        self.assertEqual(run.results[1].source.column, "CHCODE")
+        self.assertEqual(run.results[1].count("MATCHED"), 2)
+
     def test_literal_chcode_in_headerless_data_does_not_discard_original_rows(self):
         for make_upload, suffix in ((csv_upload, "csv"), (xlsx_upload, "xlsx")):
             for keys in (("CHCODE", "00999"), ("00999", "CHCODE"), ("00123", "CHCODE")):

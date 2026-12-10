@@ -14,7 +14,7 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 15)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 17)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
@@ -23,7 +23,7 @@ if _engine_refreshed:
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 23:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 25:
     importlib.invalidate_caches()
     importlib.reload(_web_checker)
 
@@ -253,7 +253,8 @@ def render_file_details(result, run, index):
                 coverage.append({"File column": name, "Database column": equivalent,
                                  "Coverage": "CHECKED" if equivalent else "EXTRA COLUMN"})
         if not result.source.has_headers:
-            st.caption("Only CHCODE in column B is checked for headerless files. Other columns are not checked.")
+            lookup_label = "Column B" if result.source.column == "CHCODE" else result.source.column
+            st.caption(f"{lookup_label} was checked against {result.database_match_column}. Other columns are not checked.")
         else:
             st.caption("Results cover the compared fields. Unmapped campaign fields are not checked.")
             for header, reason in result.unchecked_reasons.items():
@@ -372,7 +373,8 @@ def render_preparation(prepared, database_upload):
                                                if balance_fields
                                                else prepared.database.column)
                                            if info and prepared.database else ""),
-                "Check": ("Detected field mappings" if item.inferred
+                "Check": ("Identifier lookup" if info and not info.has_headers
+                          else "Detected field mappings" if item.inferred
                           else "CIMB email, name and product (account not checked)" if info and prepared.database_info
                           and is_cimb_database(prepared.database_info.headers) and item.source.column.casefold() == "email"
                           else "CIMB account, email, name and product" if prepared.database_info and is_cimb_database(prepared.database_info.headers)

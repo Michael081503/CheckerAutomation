@@ -17,9 +17,9 @@ from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
     find_header, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, phone_column, read_table, sheet_names, suggest_mappings,
 )
-from auto_match import database_key_candidates, has_identifier_header, infer_layout, is_assignment_template
+from auto_match import database_key_candidates, has_identifier_header, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 23
+AUTO_DETECTION_VERSION = 25
 
 
 @dataclass(frozen=True)
@@ -185,7 +185,7 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
     except ValueError as error:
         header_error = str(error)
     try:
-        raw = read_table(path, sheet, has_headers=False)
+        raw = read_table(path, sheet, has_headers=False, allow_single_column=True)
     except ValueError as error:
         raw_error = str(error)
 
@@ -198,13 +198,13 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
         key = match_column(headered.headers, database.headers)
         recognized = sum(header.casefold() in known_headers or bool(phone_column([header]))
                          for header in headered.headers)
-        first_key_matches = bool(raw and raw.rows
-                                 and normalize(raw.rows[0][1][1], Options()) in database_keys)
+        first_key_matches = bool(raw and raw.rows and any(
+            normalize(value, Options()) in database_keys for value in raw.rows[0][1]))
         if key:
             earlier_data = bool(raw and any(
                 number < headered.header_row
-                and (normalize(values[1], Options()) in database_keys
-                     or (recognized < 2 and bool(normalize(values[1], Options()))))
+                and (any(normalize(value, Options()) in database_keys for value in values)
+                     or (recognized < 2 and len(values) > 1 and bool(normalize(values[1], Options()))))
                 for number, values in raw.rows))
             first_row_is_data = bool(raw and raw.rows and recognized < 2 and (
                 first_key_matches
@@ -218,11 +218,11 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
             raise ValueError(message)
     if raw is not None:
         # A malformed named header must not become data and bypass validation.
-        first = next((values for _, values in raw.rows
-                      if any(value is not None and str(value).strip() for value in values[1:])), ())
+        first = next((values for _, values in raw.rows if len(values) == 1
+                      or any(value is not None and str(value).strip() for value in values[1:])), ())
         named = {str(value).strip().casefold() for value in first if value is not None}
         if sum(name in known_headers or bool(phone_column([name])) for name in named) >= 2 and not (
-                len(first) > 1 and normalize(first[1], Options()) in database_keys):
+                any(normalize(value, Options()) in database_keys for value in first)):
             raise ValueError(header_error or "The file has headers but no supported CHCODE column.")
         return raw, False
     raise ValueError(header_error or raw_error or "The selected worksheet is empty.")
@@ -289,23 +289,39 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                         try:
                             probe = read_table(path, sheet, headers_only=True)
                         except ValueError:
-                            probe = read_table(path, sheet, headers_only=True, allow_unnamed_headers=True)
-                        if is_assignment_template(probe.headers):
+                            try:
+                                probe = read_table(path, sheet, headers_only=True, allow_unnamed_headers=True)
+                            except ValueError:
+                                probe = None
+                        headers = probe.headers if probe is not None else []
+                        if is_assignment_template(headers):
                             # PARKED has a trailing unnamed debtor-ID column.
                             # Inspect the actual data width before distinguishing
                             # it from a phone-based balance Viber export.
                             probe = read_table(path, sheet, headers_only=True, allow_unnamed_headers=True)
-                        infer = (not is_datagrid_balance_viber_blast(probe.headers)
-                                 and (is_assignment_template(probe.headers) or inferred_database
-                                      or (not match_column(probe.headers, table.headers)
-                                          and has_identifier_header(probe.headers))))
+                            headers = probe.headers
+                        known_key = match_column(headers, table.headers)
+                        # An account value such as C099-ID can resemble a new
+                        # identifier header. Give such values the raw check.
+                        identifier_header = has_identifier_header(
+                            header for header in headers if not any(character.isdecimal() for character in header))
+                        first_row_has_key = probe is not None and probe.header_row == 1 and any(
+                            normalize(header, Options()) in database_keys for header in headers)
+                        named_layout = known_key or identifier_header or any(
+                            find_header(table.headers, header) for header in headers)
+                        infer = (not is_datagrid_balance_viber_blast(headers)
+                                 and (is_assignment_template(headers) or (not first_row_has_key and (
+                                     (inferred_database and named_layout) or (not known_key and identifier_header)))))
                         if infer:
                             target = read_table(path, sheet, allow_unnamed_headers=True)
                             layout = infer_layout(target, table)
                             candidates.append((target, True, layout))
                         else:
                             target, has_headers = _detect_file_table(path, sheet, table, database_keys)
-                            candidates.append((target, has_headers, None))
+                            layout = None if has_headers else infer_headerless_lookup(target, table, database_column)
+                            if not has_headers and layout is None and len(target.headers) == 1:
+                                raise ValueError("No matching database identifier was found in Column A.")
+                            candidates.append((target, has_headers, layout))
                     except ValueError as error:
                         errors.append(str(error))
                 if not candidates:
@@ -315,7 +331,7 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                 target, has_headers, layout = candidates[0]
                 column, note = ((layout.file_key, layout.note) if layout else
                                 _key_column(target, database_keys, table.headers) if has_headers else (
-                                    "CHCODE", "No headers detected; column B is CHCODE and row 1 is included"))
+                                    "CHCODE", f"No headers detected. No ID matches found. Column B was checked against {database_column}, including row 1."))
                 if (has_headers and phone_column(target.headers)
                         and layout is None
                         and not is_datagrid_viber_blast(target.headers) and not is_datagrid_pl_viber_blast(target.headers)
@@ -325,7 +341,8 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                 info = Inspection(names, target.sheet, tuple(target.headers), column,
                                   target.header_row, has_headers)
                 mappings = layout.mappings if layout else None
-                database_override = layout.database_key if layout else ""
+                database_override = (layout.database_key if layout and (has_headers or layout.database_key != database_column)
+                                     else "")
                 if (has_headers and is_cimb_database(table.headers) and is_cimb_email_blast(target.headers)
                         and column.casefold() == "email"):
                     database_override = find_header(table.headers, "EMAIL ADDRESS")

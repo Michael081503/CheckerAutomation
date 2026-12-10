@@ -217,6 +217,61 @@ class InferredMatchingTests(unittest.TestCase):
         self.assertEqual({mapping.file_column for mapping in result.mappings},
                          {"Client ID", "Customer Name", "Mobile"})
 
+    def test_partial_identifier_overlap_checks_every_row_and_reports_missing_values(self):
+        database = xlsx_upload("master.xlsx", [
+            ["CHCODE", "Name"], ["001", "Alice"], ["002", "Bob"], ["003", "Carol"],
+        ])
+        blast = csv_upload("blast.csv", [
+            ["Name", "External identifier", "Phone"],
+            ["Unknown", "090", "09171234567"],
+            ["Alice", "001", ""],
+            ["Unknown", "091", ""],
+            ["Blank", "", ""],
+            ["Alice", "002", ""],
+            ["Unknown", "092", ""],
+            ["Carol", "003", ""],
+        ])
+        prepared = prepare_uploaded_check(database, [blast])
+        self.assertEqual(prepared.files[0].error, "")
+        self.assertTrue(prepared.files[0].inferred)
+        run = run_prepared_check(prepared)
+        result = run.results[0]
+        self.assertEqual(result.error, "")
+        self.assertEqual((result.source.column, result.database_match_column), ("External identifier", "CHCODE"))
+        expected = [
+            (2, "NOT FOUND", ""), (3, "MATCHED", "2"), (4, "NOT FOUND", ""),
+            (5, "BLANK KEY", ""), (6, "DIFFERENT", "3"),
+            (7, "NOT FOUND", ""), (8, "MATCHED", "4"),
+        ]
+        self.assertEqual([record[:3] for record in result.records], expected)
+        self.assertEqual(result.ignored_columns, ["Phone"])
+        book = load_workbook(io.BytesIO(run.report), read_only=True, data_only=True)
+        try:
+            self.assertEqual([row[:2] for row in list(book["File 001"].values)[1:]],
+                             [row[:2] for row in expected])
+        finally:
+            book.close()
+
+    def test_known_identifier_alias_reports_all_unknowns_and_checks_the_next_blast(self):
+        database = xlsx_upload("master.xlsx", [["Customer ID", "Name"], ["001", "Alice"]])
+        first = csv_upload("unknown.csv", [["Client Identifier", "Name"], ["090", "Alice"], ["091", "Alice"]])
+        second = csv_upload("known.csv", [["Client Identifier", "Name"], ["001", "Alice"]])
+        run = run_prepared_check(prepare_uploaded_check(database, [first, second]))
+        self.assertEqual([result.error for result in run.results], ["", ""])
+        self.assertEqual([result.database_match_column for result in run.results], ["Customer ID", "Customer ID"])
+        self.assertEqual([result.count("NOT FOUND") for result in run.results], [2, 0])
+        self.assertEqual([result.count("MATCHED") for result in run.results], [0, 1])
+
+    def test_conflicting_partial_lookups_are_flagged_and_other_blasts_continue(self):
+        database = xlsx_upload("master.xlsx", [
+            ["Customer ID", "Account ID"], ["001", "002"], ["002", "003"], ["003", "001"],
+        ])
+        ambiguous = csv_upload("ambiguous.csv", [["External ID"], ["001"], ["002"], ["003"], ["090"], ["091"]])
+        known = csv_upload("known.csv", [["Customer ID"], ["002"]])
+        results = run_prepared_check(prepare_uploaded_check(database, [ambiguous, known])).results
+        self.assertIn("Ambiguous identifier matches", results[0].error)
+        self.assertEqual(results[1].count("MATCHED"), 1)
+
     def test_ambiguous_identifier_overlap_is_rejected(self):
         # Both identifiers contain the entire uploaded set but identify different
         # records. The constant Status cannot corroborate either interpretation.

@@ -38,6 +38,8 @@ def is_assignment_template(headers) -> bool:
 
 def key_group(header: str) -> str:
     name = token(header)
+    if name.endswith("identifier"):
+        name = name.removesuffix("identifier") + "id"
     if name in {"debtor", "debtorid", "debtoruid"}:
         return "debtor"
     if name in {"customerid", "clientid", "customerkey", "clientkey"}:
@@ -55,7 +57,7 @@ def _identifier(header: str) -> bool:
             and (name in {"id", "uid", "key", "ref", "debtor", "oldic", "newic", "financingcardno"}
                  or key_group(header) == "account"
                  or any(part in name for part in ("reference", "primarykey", "chcode"))
-                 or name.endswith(("id", "uid", "key", "code", "number"))))
+                 or name.endswith(("id", "uid", "key", "code", "number", "identifier"))))
 
 
 def has_identifier_header(headers) -> bool:
@@ -122,10 +124,57 @@ def _semantic_target(header: str, database_headers: list[str]) -> str:
     return ""
 
 
+def infer_headerless_lookup(target: Table, database: Table, default_key: str) -> InferredLayout | None:
+    """Select a column pair by distinct ID hits, preserving the original rows."""
+    options = Options()
+    database_columns = [default_key, *(header for header in database_key_candidates(database) if header != default_key)]
+    blast_columns = [
+        [(number, normalize(row[position], options)) for number, row in target.rows]
+        for position in range(len(target.headers))
+    ]
+    # Prefer column B when it and another column identify the same records.
+    file_positions = sorted(range(len(target.headers)), key=lambda pos: pos != 1)
+    best_score = 0
+    best = []
+    for column in database_columns:
+        position = database.headers.index(column)
+        lookup = {}
+        for number, row in database.rows:
+            if key := normalize(row[position], options):
+                lookup.setdefault(key, []).append(number)
+        for file_pos in file_positions:
+            values = blast_columns[file_pos]
+            hits = {value for _, value in values if value in lookup}
+            if not hits or len(hits) < best_score:
+                continue
+            if len(hits) > best_score:
+                best_score = len(hits)
+                best.clear()
+            aligned = {number: lookup[value] for number, value in values if value in hits}
+            best.append((file_pos, column, aligned))
+    if not best:
+        return None
+
+    from openpyxl.utils import get_column_letter
+    file_pos, database_key, matched = best[0]
+    label = f"Column {get_column_letter(file_pos + 1)}"
+    for other_pos, other_key, other_matches in best[1:]:
+        if other_matches != matched:
+            other_label = f"Column {get_column_letter(other_pos + 1)}"
+            raise ValueError(f"Ambiguous identifier matches: {label} / {database_key} and "
+                             f"{other_label} / {other_key} point to different records.")
+    file_key = target.headers[file_pos]
+    evidence = {"File column": label, "Database column": database_key, "Comparison": "Text",
+                "Evidence": f"{best_score:,} distinct matching IDs and {len(matched):,} of {len(target.rows):,} rows found"}
+    note = f"No headers detected. Row 1 is included and {label} is matched to {database_key}."
+    return InferredLayout(file_key, database_key, (ColumnMapping(file_key, database_key),), (evidence,), note)
+
+
 def infer_layout(target: Table, database: Table) -> InferredLayout:
     """Return one whole-file lookup and mappings, or explain unsafe ambiguity."""
     db_keys = database_key_candidates(database)
     candidates = []
+    partial_candidates = []
     options = Options()
     assignment = is_assignment_template(target.headers)
     assignment_fields = {"fullname": "Name", "lastname": "Account No.", "phone": "Email"}
@@ -154,10 +203,23 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
             if not related and len(distinct) / len(populated) < 0.5:
                 continue
             hits = distinct & lookup.keys()
-            if not related and (len(hits) < 3 or len(hits) / len(distinct) < 0.8):
+            if not related and len(hits) < 3:
+                continue
+            partial = not related and len(hits) / len(distinct) < 0.8
+            if partial and not _identifier(file_column):
                 continue
             aligned = {number: lookup[value] for number, value in values if value in lookup}
-            candidates.append(_Key(file_column, database_column, aligned, len(aligned), len(populated), related))
+            candidate = _Key(file_column, database_column, aligned, len(aligned), len(populated), related)
+            if partial:
+                partial_candidates.append(candidate)
+            else:
+                candidates.append(candidate)
+    # Established or high-overlap lookups take precedence. When the blast key
+    # has an identifier header, distinct hits can establish it despite many
+    # unknown values. The comparison still reports every source row.
+    using_partial = not candidates and bool(partial_candidates)
+    if using_partial:
+        candidates = partial_candidates
     if not candidates:
         raise ValueError("No reliable identifier match was found. Use a database with matching debtor, customer, or account IDs; names, staff codes, and repeated values cannot establish identity.")
     candidates.sort(key=lambda candidate: (
@@ -165,10 +227,10 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
         db_keys.index(candidate.database_column), target.headers.index(candidate.file_column)))
     selected = candidates[0]
     for other in candidates[1:]:
-        if (other.hits >= 3 and selected.hits >= 3
-                and other.hits / max(1, other.populated) >= 0.8
-                and selected.hits / max(1, selected.populated) >= 0.8
-                and not _equivalent_rows(selected, other)):
+        both_have_high_overlap = (other.hits >= 3 and selected.hits >= 3
+                                  and other.hits / max(1, other.populated) >= 0.8
+                                  and selected.hits / max(1, selected.populated) >= 0.8)
+        if (using_partial or both_have_high_overlap) and not _equivalent_rows(selected, other):
             raise ValueError(f"Ambiguous identifier matches: {selected.file_column} / {selected.database_column} and {other.file_column} / {other.database_column} point to different records. Supply a file with one consistent account identifier.")
     mappings = [ColumnMapping(selected.file_column, selected.database_column)]
     evidence = [{"File column": selected.file_column, "Database column": selected.database_column,

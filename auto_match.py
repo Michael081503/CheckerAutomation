@@ -16,6 +16,7 @@ NON_KEY_FIELDS = {"no", "number", "batchno", "serviceno", "statuscode", "collect
                   "accounttype", "accountstatus", "accountbalance", "accountname", "accountcategory",
                   "firstname", "agentcode", "flowstage", "ob", "monthly", "terms", "promo", "level",
                   "levelendo", "status", "amount"}
+ASSIGNMENT_FIELDS = {"fullname": "Name", "lastname": "Account No.", "phone": "Email"}
 
 
 def _non_key(header: str) -> bool:
@@ -178,10 +179,9 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
     sparse_candidates = []
     options = Options()
     assignment = is_assignment_template(target.headers)
-    assignment_fields = {"fullname": "Name", "lastname": "Account No.", "phone": "Email"}
     established_assignment = assignment and all(
         any(token(header) == token(expected) for header in database.headers)
-        for expected in (*assignment_fields.values(), "Debtor ID"))
+        for expected in (*ASSIGNMENT_FIELDS.values(), "Debtor ID"))
     unnamed = [header for header in target.headers if token(header).startswith("unnamedcolumn")]
     for database_column in db_keys:
         db_pos = database.headers.index(database_column)
@@ -236,13 +236,56 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
     mappings = [ColumnMapping(selected.file_column, selected.database_column)]
     evidence = [{"File column": selected.file_column, "Database column": selected.database_column,
                  "Comparison": "Text", "Evidence": f"Lookup: {selected.hits:,} of {len(target.rows):,} rows found; populated database IDs are unique; blank IDs are excluded"}]
+    fields, field_evidence, warnings = _infer_fields(target, database, selected.aligned, {selected.file_column},
+                                                     assignment=assignment, established_assignment=established_assignment)
+    mappings.extend(fields)
+    evidence.extend(field_evidence)
+    if len(mappings) == 1:
+        warnings.append("Only the identifier could be checked; other fields remain unchecked")
+    note = (f"Detected lookup {selected.file_column} to {selected.database_column}; "
+            f"{selected.hits:,} of {len(target.rows):,} rows found. " + "; ".join(warnings))
+    return InferredLayout(selected.file_column, selected.database_column, tuple(mappings), tuple(evidence), note.rstrip(". ;"))
+
+
+def infer_additional_fields(target: Table, database: Table, file_key: str, database_key: str,
+                            mappings: list[ColumnMapping]) -> tuple[list[ColumnMapping], list[dict]]:
+    """Look for value-supported mappings without changing the selected account lookup."""
+    excluded = {item.file_column for item in mappings}
+    if all(header in excluded or token(header) == "flowstage" for header in target.headers):
+        return [], []
+    options = Options()
+    db_pos = database.headers.index(database_key)
+    file_pos = target.headers.index(file_key)
+    lookup = {}
+    duplicate = set()
+    for number, row in database.rows:
+        if key := normalize(row[db_pos], options):
+            if key in lookup:
+                duplicate.add(key)
+            lookup[key] = number, row
+    for key in duplicate:
+        del lookup[key]
+    aligned = {number: lookup[key] for number, row in target.rows
+               if (key := normalize(row[file_pos], options)) in lookup}
+    if not aligned:
+        return [], []
+    fields, evidence, _ = _infer_fields(target, database, aligned, excluded, value_evidence_only=True)
+    return fields, evidence
+
+
+def _infer_fields(target: Table, database: Table, aligned: dict[int, tuple[int, tuple]],
+                  excluded: set[str], *, value_evidence_only: bool = False, assignment: bool = False,
+                  established_assignment: bool = False) -> tuple[list[ColumnMapping], list[dict], list[str]]:
+    options = Options()
+    mappings = []
+    evidence = []
     warnings = []
     for file_pos, file_column in enumerate(target.headers):
-        if file_column == selected.file_column or token(file_column) == "flowstage":
+        if file_column in excluded or token(file_column) == "flowstage":
             continue
         if assignment and token(file_column) in {"firstname", "chcode", "ob", "monthly", "terms", "promo", "level"}:
             continue
-        established = assignment_fields.get(token(file_column)) if established_assignment else None
+        established = ASSIGNMENT_FIELDS.get(token(file_column)) if established_assignment else None
         semantic = (next((header for header in database.headers if token(header) == token(established)), "")
                     if established else _semantic_target(file_column, database.headers))
         # Preserve header-established fields even when every uploaded value is wrong.
@@ -252,9 +295,9 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
         for db_pos, database_column in enumerate(database.headers):
             samples = []
             for number, row in target.rows:
-                if number not in selected.aligned:
+                if number not in aligned:
                     continue
-                expected = selected.aligned[number][1][db_pos]
+                expected = aligned[number][1][db_pos]
                 actual = row[file_pos]
                 # Blank/blank pairs never support an inferred mapping.
                 if not normalize(actual, options) or not normalize(expected, options):
@@ -268,14 +311,14 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
             diversity = len({left for left, right in samples if left == right})
             # Include blank/missing values in the denominator, so a sparse
             # accidental intersection cannot look like perfect evidence.
-            total = len(selected.aligned)
+            total = len(aligned)
             if total and diversity >= 3 and matches / total >= 0.8:
                 scored.append((matches / total, database_column, matches, total))
         scored.sort(key=lambda item: (-item[0], item[1] != semantic,
                                       {"accountno": 0, "name": 1, "email": 2}.get(token(item[1]), 3),
                                       database.headers.index(item[1])))
         chosen = semantic if established else scored[0][1] if scored else semantic
-        if not chosen:
+        if not chosen or (value_evidence_only and not scored):
             continue
         if established:
             rule = "Established staff-assignment template field; every value is checked on the same debtor record"
@@ -283,7 +326,7 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
             tied = [item[1] for item in scored if item[0] == scored[0][0]]
             chosen_pos = database.headers.index(chosen)
             equivalent = all(all(normalize(values[chosen_pos], options) == normalize(values[database.headers.index(other)], options)
-                                 for _, values in selected.aligned.values()) for other in tied)
+                                 for _, values in aligned.values()) for other in tied)
             if len(tied) > 1 and not equivalent and semantic not in tied:
                 warnings.append(f"{file_column} is unchecked because several database fields match equally well")
                 continue
@@ -300,8 +343,4 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
         if chosen != _semantic_target(file_column, database.headers):
             warnings.append(f"{file_column} maps to {chosen}: " + (
                 "established template mapping" if established else "values agree on the same identified record"))
-    if len(mappings) == 1:
-        warnings.append("Only the identifier could be checked; other fields remain unchecked")
-    note = (f"Detected lookup {selected.file_column} to {selected.database_column}; "
-            f"{selected.hits:,} of {len(target.rows):,} rows found. " + "; ".join(warnings))
-    return InferredLayout(selected.file_column, selected.database_column, tuple(mappings), tuple(evidence), note.rstrip(". ;"))
+    return mappings, evidence, warnings

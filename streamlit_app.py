@@ -15,14 +15,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 17)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 20)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 29:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 31:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     importlib.reload(_auto_match)
@@ -209,8 +209,10 @@ def result_overview_html(run, issue_limit=12):
                           f'<td class="result-issue" data-label="Issue">{escape(status)}</td>'
                           + (f'<td class="result-detail" data-label="Details">{detail_html}</td>' if show_details else "") + "</tr>")
     issue_header = '<th>File #</th><th>Row</th><th>Lookup value</th><th>Issue</th>' + ('<th>Details</th>' if show_details else '')
+    no_issues = ("No rows need review." if any(result.match_any_field and result.differences for result in run.results)
+                 else "No issues in the compared fields.")
     issue_body = (f'<table class="result-table result-issues"><thead><tr>{issue_header}</tr></thead><tbody>{"".join(issue_rows)}</tbody></table>'
-                  if issues else '<p class="result-note">No issues in the compared fields.</p>')
+                  if issues else f'<p class="result-note">{no_issues}</p>')
     if len(visible) < len(issues):
         issue_body += (f'<p class="result-note">Showing {len(visible):,} of {len(issues):,} issue entries. '
                        'Full details are in the Excel report.</p>')
@@ -367,7 +369,7 @@ def render_result_details(run):
     multiple_databases = len(run.databases) > 1
     results = run.results
     for index, result in enumerate(results):
-        status = ("Mapped fields match" if result.verdict == "MAPPED ROWS MATCH" else
+        status = (("Rows matched" if result.match_any_field else "Mapped fields match") if result.verdict == "MAPPED ROWS MATCH" else
                   "Exact match" if result.verdict in PASSED else "File error" if result.error else "Review needed")
         stage = result.file_identifier
         label = f"{stage} · {status}"

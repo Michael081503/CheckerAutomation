@@ -116,6 +116,14 @@ class CloudStartupTests(unittest.TestCase):
             if sys.argv[1] == "previous-sparse-matching":
                 web_checker.AUTO_DETECTION_VERSION = 28
                 auto_match.infer_layout = outdated_detector
+            if sys.argv[1] == "previous-bpi-mapping":
+                checker.COMPARISON_VERSION = 18
+                web_checker.AUTO_DETECTION_VERSION = 29
+                del checker.is_bpi_xdays_email_pair
+            if sys.argv[1] == "previous-row-matching":
+                checker.COMPARISON_VERSION = 19
+                web_checker.AUTO_DETECTION_VERSION = 30
+                del auto_match.infer_additional_fields
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -127,8 +135,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 29
-                assert checker.COMPARISON_VERSION == 17
+                assert web_checker.AUTO_DETECTION_VERSION == 31
+                assert checker.COMPARISON_VERSION == 20
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
@@ -147,7 +155,8 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-balance-viber", "previous-discount-export", "previous-hsbc-sms-discount",
                             "previous-blank-database-keys", "previous-cimb", "previous-cimb-email",
                             "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
-                            "previous-worksheet-selection", "previous-sparse-matching")
+                            "previous-worksheet-selection", "previous-sparse-matching",
+                            "previous-bpi-mapping", "previous-row-matching")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

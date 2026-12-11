@@ -255,6 +255,8 @@ Uploaded data is processed on the app server. Each browser session keeps its own
 
 The app selects the supported worksheet and lookup column automatically. Uploaded headers named `CHCODE`, `primary_key`, or `indexone_uid` can contain CHCODE, at any column position; keep the original header names. Recognized DataGrid databases use `Old I.C.` as the database key. It detects each uploaded file separately, so files with the same headers can use different lookup columns when their CHCODE values are stored differently. Recognized field mappings are applied automatically. **Fields checked** and the report show which fields were compared and which remain unchecked.
 
+For general account uploads, the app can infer a mapping between different headers when values repeatedly agree on the same accounts. A row with mapped data matches when at least one populated mapped field agrees on its account. BPI PL XDAYS checks use the same row rule. The row's other differences appear in the file details and Excel report.
+
 These header aliases are defined in the shared `checker.py` source and apply to the web app, desktop app, and command-line checker. They work with ordinary header layouts as well as recognized campaign templates. Explicit `CHCODE` takes priority in CHCODE layouts; recognized SALAD Viber blasts use phone and full name as described below. Existing DataGrid email layouts retain their usual defaults, and the web app uses database matches to distinguish candidate identifiers.
 
 In ordinary CHCODE layouts, files without `FLOW_STAGE` that contain a named phone column compare each number with the database record for the same CHCODE. The detected `CHCODE`, `primary_key`, or `indexone_uid` column remains the lookup key, and other supported fields are also compared. Supported phone headers include `Mobile phone`, `formatted mobile`, `Phone Number`, `Mobile Number`, `Phone`, `Mobile`, and `Contact Number`; case, spaces, and underscores are ignored. Such files need a CHCODE lookup column and a supported database phone column. PARKED/LEGACY templates and inferred layouts use their disclosed debtor/account key and phone mapping instead. Files use their filenames when `FLOW_STAGE` is absent. A present `FLOW_STAGE` must contain one consistent, nonblank identifier. Files without headers detect the lookup column from database ID matches, retain the first row as data, and are identified by filename. The database does not need a `FLOW_STAGE` column.
@@ -457,8 +459,8 @@ For files with headers, the detected header row and any preamble are excluded fr
 
 Uploaded-row results (the key is CHCODE for campaign files and the detected identifier for DataGrid blasts):
 
-- **MATCHED**: all mapped values match a database row with the same key.
-- **DIFFERENT**: the key exists, but one or more mapped values differ.
+- **MATCHED** when the row satisfies the check's rule for its account. General account uploads with mapped data require one populated value to agree. Checks with required fields use their layout's comparison rules.
+- **DIFFERENT** when the key exists and the row fails the check's comparison rule.
 - **NOT FOUND**: the key does not exist in the database.
 - **BLANK KEY**: the uploaded row has no key.
 
@@ -523,7 +525,7 @@ Identical rows are paired first. Remaining rows with the same lookup key are pai
 - Text key `00123` remains distinct from `123`. Store keys and account numbers as text when leading zeros matter; zeros shown only by Excel number formatting are not part of the stored value.
 - Numeric Excel `123` and `123.0` match text `123`. Lookup keys always use text comparison rules.
 - Every nonempty database row needs a value in its lookup key (`CHCODE`, `primary_key`, `indexone_uid`, or DataGrid's `Old I.C.`). Completely empty rows are skipped; source row numbers are preserved.
-- When database keys repeat, uploaded-row mode accepts any candidate matching every mapped field. If none match, the closest candidate by number of differing mapped fields is shown.
+- When database keys repeat, the checker considers candidates with that key. General account checks prefer an exact match, then the candidate with the most agreeing populated mapped values. When no candidate qualifies, the one with the fewest differences is shown.
 - File errors do not stop other files. Replacing the uploaded database or files clears old results. A database error must be corrected before checking.
 - Excel formula cells use the values last saved by Excel. Recalculate and save workbooks in Excel before checking formulas. A formula without a cached value is treated as blank.
 - CSV supports UTF-8 (including BOM) and Windows-1252, with comma, semicolon, tab, or pipe delimiters and standard double-quote escaping. Apostrophes in names are preserved as ordinary text.

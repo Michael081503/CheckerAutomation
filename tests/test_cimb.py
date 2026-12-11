@@ -197,7 +197,7 @@ class CIMBTests(unittest.TestCase):
         result = run_prepared_check(self.prepare(file, database)).results[0]
         self.assertEqual(result.error, "")
         self.assertEqual(result.count("MATCHED"), 1)
-        self.assertFalse(result.validation_notes)
+        self.assertFalse(any(note.startswith("CIMB") for note in result.validation_notes))
 
 
 if __name__ == "__main__":

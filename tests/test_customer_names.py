@@ -57,7 +57,7 @@ class CustomerNameTests(unittest.TestCase):
             ["001\ufffd", "Ana Peña", "peña@example.test", "Peña"],
         ])
         result = run_prepared_check(prepare_uploaded_check(database, [upload])).results[0]
-        self.assertEqual([row[1] for row in result.records], ["DIFFERENT", "DIFFERENT", "NOT FOUND"])
+        self.assertEqual([row[1] for row in result.records], ["MATCHED", "MATCHED", "NOT FOUND"])
         self.assertEqual([difference[2] for difference in result.differences], ["Name", "Email", "Note"])
 
     def test_replacement_glyph_supports_explicit_name_mappings_and_case_options(self):
@@ -148,7 +148,7 @@ class CustomerNameTests(unittest.TestCase):
             ["00123?", "Alice", "alice@example.test", "Ready"],
         ])
         result = run_prepared_check(prepare_uploaded_check(database, [upload])).results[0]
-        self.assertEqual([row[1] for row in result.records], ["DIFFERENT", "NOT FOUND"])
+        self.assertEqual([row[1] for row in result.records], ["MATCHED", "NOT FOUND"])
         self.assertEqual([difference[2] for difference in result.differences], ["Email", "Note"])
 
     def test_explicit_customer_name_mapping_also_ignores_questions(self):

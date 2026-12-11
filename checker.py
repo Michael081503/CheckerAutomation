@@ -15,7 +15,7 @@ from typing import Callable, Iterable
 from openpyxl import Workbook, load_workbook
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 17
+COMPARISON_VERSION = 20
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -51,6 +51,7 @@ class Source:
     detection_error: str = ""
     database_column: str = ""
     allow_unnamed_headers: bool = False
+    match_any_field: bool = False
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,7 @@ class FileResult:
     database_source: Source | None = None
     skipped_database_rows: list[int] = field(default_factory=list)
     validation_notes: list[str] = field(default_factory=list)
+    match_any_field: bool = False
 
     @property
     def file_identifier(self) -> str:
@@ -105,7 +107,8 @@ class FileResult:
             return "ERROR"
         if self.comparison_mode == "Uploaded rows":
             if self.records and all(row[1] == "MATCHED" for row in self.records):
-                return "EXACT MATCH" if self.flow_stage_required else "MAPPED ROWS MATCH"
+                partial = self.match_any_field and bool(self.differences)
+                return "EXACT MATCH" if self.flow_stage_required and not partial else "MAPPED ROWS MATCH"
             return "ROW ISSUES"
         if (self.missing_rows or self.missing_columns or self.extra_columns
                 or any(record[1] != "MATCHED" for record in self.records)):
@@ -197,6 +200,16 @@ def is_cimb_email_blast(headers: Iterable) -> bool:
     return {"email", "name", "primary_key", "product"}.issubset(_header_names(headers))
 
 
+def is_bpi_xdays_database(headers: Iterable) -> bool:
+    return {"account number", "customer name", "email address", "past due amount",
+            "next due date", "days past due", "due date", "classification"}.issubset(_header_names(headers))
+
+
+def is_bpi_xdays_email_pair(file_headers: Iterable, database_headers: Iterable) -> bool:
+    return ({"lan", "name", "email", "ob", "classification", "primary_key"}.issubset(_header_names(file_headers))
+            and is_bpi_xdays_database(database_headers))
+
+
 def is_scientific_identifier(value) -> bool:
     return bool(re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+", str(value or "").strip()))
 
@@ -242,6 +255,10 @@ def match_column(headers: Iterable[str], database_headers: Iterable[str] | None 
         return next(header for header in headers if header.strip().casefold() == "loan account no.")
     if database_headers is not None and is_cimb_database(database_headers) and is_cimb_email_blast(headers):
         return next(header for header in headers if header.strip().casefold() == "primary_key")
+    if is_bpi_xdays_database(headers):
+        return next(header for header in headers if header.strip().casefold() == "account number")
+    if database_headers is not None and is_bpi_xdays_email_pair(headers, database_headers):
+        return next(header for header in headers if header.strip().casefold() == "lan")
     if is_salad_ml_database(headers):
         return next(header for header in headers if header.strip().casefold() == "uid code/old ic")
     if is_datagrid_pl_viber_blast(headers):
@@ -376,6 +393,7 @@ def is_filename_identified_pair(file_headers: Iterable[str], database_headers: I
             or is_datagrid_pl_viber_pair(file_headers, database_headers, file_key, database_key)
             or is_salad_endo_pair(file_headers, database_headers, file_key, database_key)
             or is_hsbc_mobile_pair(file_headers, database_headers, file_key, database_key)
+            or is_bpi_xdays_email_pair(file_headers, database_headers)
             or (is_cimb_database(database_headers) and is_cimb_email_blast(file_headers)))
 
 
@@ -386,7 +404,7 @@ def _has_supported_header(values: Iterable) -> bool:
         names & {"flow_stage", "name", "email", "chname", "accountnumber"})
     return (_has_chcode(values) or bool(phone_column(names)) or is_datagrid_database(values)
             or is_datagrid_email_blast(values) or is_salad_endo_database(values) or is_salad_ml_database(values)
-            or is_cimb_database(values)
+            or is_cimb_database(values) or is_bpi_xdays_database(values)
             or {"email", "chname", "accountnumber"}.issubset(names) or identifier_layout)
 
 
@@ -590,6 +608,13 @@ def suggest_mappings(file_headers: list[str], database_headers: list[str],
                   "name": ("CUST_NAME", "Text"), "product": ("PLACEMENT", "Product")}
         return [ColumnMapping(name, database_names[fields[name.casefold()][0].casefold()], fields[name.casefold()][1])
                 for name in file_headers if name.casefold() in fields]
+    if is_bpi_xdays_email_pair(file_headers, database_headers):
+        fields = {"lan": ("account number", "Text"), "name": ("customer name", "Text"),
+                  "email": ("email address", "Text"), "ob": ("past due amount", "Number"),
+                  "ob_format": ("past due amount", "Number")}
+        return [ColumnMapping(name, database_key) if name == file_key else
+                ColumnMapping(name, database_names[fields[name.casefold()][0]], fields[name.casefold()][1])
+                for name in file_headers if name == file_key or name.casefold() in fields]
     if (is_hsbc_sms_discount_blast(file_headers)
             and is_hsbc_mobile_pair(file_headers, database_headers, file_key, database_key)):
         # Offers and unnamed helpers are deliberately excluded, even if their
@@ -845,6 +870,17 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                 result.unchecked_reasons[name] = "Discount offer; no confirmed database field or approved calculation rule"
             elif name.casefold().startswith("unnamed column "):
                 result.unchecked_reasons[name] = "Unnamed source column; no confirmed database mapping; original loaded value retained"
+    if is_bpi_xdays_email_pair(target.headers, table.headers):
+        reasons = {
+            "classification": "Campaign segment label; database CLASSIFICATION stores the account classification",
+            "duedate": "Campaign date; database DUE DATE stores a numeric day",
+            "discount_amount": "Campaign offer without a confirmed database field or calculation rule",
+            "masked": "Masked display value; lan is used for account lookup",
+            "primary_key": "Campaign identifier without a confirmed database counterpart; lan is used for account lookup",
+        }
+        for name in result.ignored_columns:
+            if name.casefold() in reasons:
+                result.unchecked_reasons[name] = reasons[name.casefold()]
     if is_datagrid_balance_viber_blast(target.headers):
         for name in result.ignored_columns:
             if name.casefold() in {"monthly", "terms", "promo"}:
@@ -883,6 +919,12 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     if source.database_column and required_phone and all(item.file_column != required_phone for item in mappings):
         required_phone = ""
     phone_position = target.headers.index(required_phone) if required_phone else None
+    database_key_position = table.headers.index(database.column)
+    data_positions = [index for index, (file_pos, db_pos, _) in enumerate(positions)
+                      if file_pos != key_position and db_pos != database_key_position]
+    result.match_any_field = source.match_any_field and bool(data_positions)
+    if result.match_any_field:
+        result.validation_notes.append("A row matches when at least one populated mapped field agrees on the same account. Other differences are listed in the file details and Excel report.")
     database_signatures = {}
     exact = {}
     for key, numbers in lookup.items():
@@ -911,11 +953,27 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
             # Only compare names within the same identifier's database rows.
             matched = next((number for number in lookup[key] if not _signature_difference_count(
                 signature, database_signatures[number], name_positions)), None)
-        if blank_phone:
+        if blank_phone and not result.match_any_field:
             matched = None
         invalid_cimb_key = cimb and not cimb_email_check and is_scientific_identifier(values[cimb_key_position])
         if invalid_cimb_key:
             matched = None
+        partial_match = False
+        if result.match_any_field and key in lookup and not invalid_cimb_key:
+            populated = [(index, signature[index]) for index in data_positions if signature[index]]
+            if populated and (matched is None or blank_phone):
+                candidates = []
+                for number in lookup[key]:
+                    expected = database_signatures[number]
+                    agreements = sum(_name_text_matches(value, expected[index]) if index in name_positions
+                                     else value == expected[index] for index, value in populated)
+                    candidates.append((agreements, number))
+                agreements, candidate = max(candidates, key=lambda item: item[0])
+                if agreements:
+                    matched = candidate
+                    partial_match = True
+            elif not populated:
+                matched = None
         if not key:
             status = "BLANK KEY"
         elif key not in lookup:
@@ -927,6 +985,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
             # Show the candidate with the fewest differing mapped values.
             matched = min(lookup[key], key=lambda number: _signature_difference_count(
                 signature, database_signatures[number], name_positions))
+        if status == "DIFFERENT" or partial_match:
             expected = database_rows[matched]
             for file_pos, db_pos, item in positions:
                 actual, wanted = values[file_pos], expected[db_pos]

@@ -31,7 +31,7 @@ class StreamlitAppTests(unittest.TestCase):
         self.files = [BrowserFile(csv_upload("campaign.csv", [
             ["ChCode", "primary_key", "email", "chname", "chname_format", "OB_AT_ENDORSEMENT", "product_type", "endo", "FLOW_STAGE"],
             ["00123", "00123", "alice@example.test", "Alice Smith", "Smith", "1,234.50", "Credit Card", "12OCT ENDO", "NO_REPLY"],
-            ["456", "456", "bob@example.test", "Changed Name", "Jones", "500.00", "Personal Loan", "12OCT ENDO", "NO_REPLY"],
+            ["456", "456", "changed@example.test", "Changed Name", "Changed", "501.00", "Credit Card", "12OCT ENDO", "NO_REPLY"],
         ]))]
         self.uploader_patch = patch("streamlit.file_uploader", side_effect=self.uploader)
         self.uploader_patch.start()

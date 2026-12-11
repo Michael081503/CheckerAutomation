@@ -16,11 +16,11 @@ from typing import Callable
 
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
-    find_header, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, phone_column, read_table, sheet_names, suggest_mappings,
+    find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, phone_column, read_table, sheet_names, suggest_mappings,
 )
-from auto_match import database_key_candidates, has_identifier_header, infer_headerless_lookup, infer_layout, is_assignment_template
+from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 29
+AUTO_DETECTION_VERSION = 31
 
 
 @dataclass(frozen=True)
@@ -98,6 +98,7 @@ class UploadedSource:
     detection_error: str = ""
     database_column: str = ""
     allow_unnamed_headers: bool = False
+    match_any_field: bool = False
 
 
 @dataclass(frozen=True)
@@ -181,6 +182,8 @@ def _key_column(table: Table, database_keys: set[str], database_headers=()) -> t
             "CIMB layout detected; primary_key matches LOAN ACCOUNT NO.; email, name and PRODUCT "
             "are checked against EMAIL ADDRESS, CUST_NAME and PLACEMENT on the same account. "
             "cc, bcc and indexone_uid remain NOT CHECKED")
+    if is_bpi_xdays_email_pair(table.headers, database_headers):
+        return match_column(table.headers, database_headers), "BPI PL XDAYS layout detected. lan matches ACCOUNT NUMBER. Email, name and past-due amounts are checked on the same account."
     if is_salad_endo_pair(table.headers, database_headers):
         return match_column(table.headers, database_headers), "SBF endorsement layout detected (SALAD / PL); accountnumber matches caseAccountNo; email and chname are checked on the same account. Staff assignments are not checked"
     if (is_salad_endo_database(database_headers) and not find_header(database_headers, "CHCODE")
@@ -400,8 +403,24 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                 info = Inspection(names, target.sheet, tuple(target.headers), column,
                                   target.header_row, has_headers)
                 mappings = layout.mappings if layout else None
+                evidence = layout.evidence if layout else ()
                 database_override = (layout.database_key if layout and (has_headers or layout.database_key != database_column)
                                      else "")
+                bpi_xdays = is_bpi_xdays_email_pair(target.headers, table.headers)
+                general_layout = (has_headers and not is_assignment_template(target.headers)
+                                  and not is_salad_ml_database(table.headers)
+                                  and not is_filename_identified_pair(target.headers, table.headers, column, database_column)
+                                  and not (layout is None and phone_column(target.headers)
+                                           and not find_header(target.headers, "FLOW_STAGE")))
+                if general_layout and layout is None:
+                    suggested = [item for item in suggest_mappings(target.headers, table.headers, column, database_column)
+                                 if item.file_column.casefold() != "flow_stage"]
+                    fields, inferred_evidence = infer_additional_fields(target, table, column, database_column, suggested)
+                    if fields:
+                        mappings = (*suggested, *fields)
+                        evidence = (*({"File column": item.file_column, "Database column": item.database_column,
+                                       "Comparison": item.comparison, "Evidence": "Detected header or lookup field"}
+                                      for item in suggested), *inferred_evidence)
                 if (has_headers and is_cimb_database(table.headers) and is_cimb_email_blast(target.headers)
                         and column.casefold() == "email"):
                     database_override = find_header(table.headers, "EMAIL ADDRESS")
@@ -411,9 +430,10 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                                         mappings=mappings,
                                         has_headers=has_headers,
                                         database_column=database_override,
-                                        allow_unnamed_headers=layout is not None)
-                prepared.append(PreparedUpload(source, info, note=note, inferred=layout is not None,
-                                               mapping_evidence=layout.evidence if layout else ()))
+                                        allow_unnamed_headers=layout is not None,
+                                        match_any_field=general_layout or bpi_xdays)
+                prepared.append(PreparedUpload(source, info, note=note, inferred=bool(evidence),
+                                               mapping_evidence=evidence))
             except Exception as error:
                 message = str(error)
                 source = UploadedSource(upload, "", "CHCODE", detection_error=message)
@@ -453,7 +473,7 @@ def configuration_signature(database: UploadedSource, files: list[UploadedSource
                 "mappings": None if source.mappings is None else [asdict(item) for item in source.mappings],
                 "has_headers": source.has_headers, "detection_error": source.detection_error,
                 "database_column": source.database_column,
-                "allow_unnamed_headers": source.allow_unnamed_headers}
+                "allow_unnamed_headers": source.allow_unnamed_headers, "match_any_field": source.match_any_field}
     configuration = {"database": describe(database), "files": [describe(source) for source in files], "options": asdict(options)}
     return hashlib.sha256(json.dumps(configuration, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -483,7 +503,8 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
                                      allow_unnamed_headers=database.allow_unnamed_headers)
             sources = [Source(_write_upload(root / "files" / str(db_index) / str(index), source.upload),
                               source.sheet, source.column, source.mappings, source.has_headers,
-                              source.detection_error, source.database_column, source.allow_unnamed_headers)
+                              source.detection_error, source.database_column, source.allow_unnamed_headers,
+                              source.match_any_field)
                        for index, source in enumerate(files)]
             offset = len(results)
 

@@ -54,6 +54,61 @@ class AutoDetectionTests(unittest.TestCase):
             self.assertEqual(item.error, "", item.source.upload.name)
             self.assertIsNotNone(item.inspection)
 
+    def test_bpi_xdays_checks_verified_fields_on_the_lan_account(self):
+        database = xlsx_upload("reference.xlsx", [
+            ["ACCOUNT NUMBER", "CUSTOMER NAME", "EMAIL ADDRESS", "PAST DUE AMOUNT", "CURR-AMT",
+             "NEXT DUE DATE", "DAYS PAST DUE", "DUE DATE", "CLASSIFICATION"],
+            ["00123", "Alice Smith", "alice@example.test", 1234.5, 2500, "12/09/2026", 2, 9, "HIGH RISK"],
+        ])
+        good = ["alice@example.test", "1234.5", "Alice Smith", "1,234.50",
+                "00123", "**123", "12/11/2026", "DAY 1", "CAMPAIGN-1"]
+        wrong_amount = good.copy()
+        wrong_amount[3] = "2,500.00"
+        missing_lan = good.copy()
+        missing_lan[4], missing_lan[8] = "00999", "00123"
+        upload = csv_upload("renamed.csv", [
+            ["email", "ob", "name", "ob_format", "lan", "masked", "duedate", "classification", "primary_key"],
+            good, wrong_amount, missing_lan,
+        ])
+
+        prepared = prepare_uploaded_check(database, [upload])
+        self.assert_prepared(prepared)
+        self.assertEqual(prepared.files[0].source.column, "lan")
+        result = run_prepared_check(prepared).results[0]
+        self.assertEqual(result.database_match_column, "ACCOUNT NUMBER")
+        self.assertEqual([record[1] for record in result.records], ["MATCHED", "MATCHED", "NOT FOUND"])
+        self.assertEqual(result.mappings, [
+            ColumnMapping("email", "EMAIL ADDRESS"), ColumnMapping("ob", "PAST DUE AMOUNT", "Number"),
+            ColumnMapping("name", "CUSTOMER NAME"), ColumnMapping("ob_format", "PAST DUE AMOUNT", "Number"),
+            ColumnMapping("lan", "ACCOUNT NUMBER"),
+        ])
+        self.assertEqual(result.ignored_columns, ["masked", "duedate", "classification", "primary_key"])
+        self.assertIn("numeric day", result.unchecked_reasons["duedate"])
+        self.assertIn("account classification", result.unchecked_reasons["classification"])
+        self.assertEqual(result.differences, [(3, 2, "ob_format \u2192 PAST DUE AMOUNT", "2,500.00", 1234.5)])
+
+    def test_general_upload_infers_different_headers_and_matches_one_cell_on_the_same_account(self):
+        accounts = [[f"{n:03}", f"Customer {n}", n * 100] for n in range(1, 15)]
+        accounts.append(["015", "", None])
+        database = xlsx_upload("reference.xlsx", [["CHCODE", "Name", "Amount due"], *accounts])
+        upload = csv_upload("export.csv", [
+            ["CHCODE", "Recipient label", "Payment value"],
+            *accounts[:12],
+            ["013", "Unknown name", 1300],
+            ["014", "Customer 1", 100],
+            ["015", "", ""],
+            ["999", "Customer 1", 100],
+        ])
+        prepared = prepare_uploaded_check(database, [upload])
+        self.assert_prepared(prepared)
+        result = run_prepared_check(prepared).results[0]
+        self.assertEqual(result.mappings, [ColumnMapping("CHCODE", "CHCODE"),
+                                           ColumnMapping("Recipient label", "Name"),
+                                           ColumnMapping("Payment value", "Amount due")])
+        self.assertEqual([record[1] for record in result.records],
+                         ["MATCHED"] * 13 + ["DIFFERENT", "DIFFERENT", "NOT FOUND"])
+        self.assertIn((14, 14, "Recipient label \u2192 Name", "Unknown name", "Customer 13"), result.differences)
+
     def test_database_hits_choose_the_key_independently_for_each_file(self):
         primary = blast_upload("primary.csv", [("other-A", "00123", "00123"), ("other-B", "456", "456")])
         uid = blast_upload("uid.csv", [("00123", "other-A", "00123"), ("456", "other-B", "456")])
@@ -161,7 +216,7 @@ class AutoDetectionTests(unittest.TestCase):
                 self.assertEqual(prepared.files[0].source.column, chosen)
                 result = run_prepared_check(prepared).results[0]
                 self.assertEqual(result.error, "")
-                self.assertEqual([record[1] for record in result.records], ["DIFFERENT", "DIFFERENT", "NOT FOUND"])
+                self.assertEqual([record[1] for record in result.records], ["MATCHED", "MATCHED", "NOT FOUND"])
                 self.assertIn(ColumnMapping("primary_key", "CHCODE"), result.mappings)
                 self.assertIn(ColumnMapping("indexone_uid", "CHCODE"), result.mappings)
                 self.assertEqual([difference[3] for difference in result.differences], ["other-A", "other-B"])

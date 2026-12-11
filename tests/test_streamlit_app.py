@@ -88,11 +88,15 @@ class StreamlitAppTests(unittest.TestCase):
         self.assertTrue(any("Skipped 3 database row(s) with blank Old I.C." in caption.value
                             for caption in self.app.caption))
 
-    def test_uploads_detect_layouts_without_manual_options(self):
+    def test_uploads_detect_layouts_with_automatic_worksheet_selected(self):
         self.app.run()
         self.assertFalse(self.app.exception)
         self.assertFalse(self.app.checkbox)
-        self.assertFalse(self.app.selectbox)
+        self.assertEqual(len(self.app.selectbox), 1)
+        worksheet_selector = self.app.selectbox[0]
+        self.assertEqual(worksheet_selector.label, "Worksheet for database.xlsx")
+        self.assertEqual(worksheet_selector.options, ["Automatic", "Accounts", "Other"])
+        self.assertEqual(worksheet_selector.index, 0)
         self.assertFalse(self.app.get("data_editor"))
         self.assertFalse(any(item.label == "Advanced options" for item in self.app.expander))
         summary = self.detection_rows()

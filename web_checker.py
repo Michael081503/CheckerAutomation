@@ -7,6 +7,7 @@ the returned result uses uploaded filenames rather than temporary server paths.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import tempfile
 from dataclasses import asdict, dataclass, replace
@@ -19,7 +20,7 @@ from checker import (
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 25
+AUTO_DETECTION_VERSION = 27
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,51 @@ class Upload:
     @property
     def fingerprint(self) -> str:
         return hashlib.sha256(self.name.encode("utf-8") + b"\0" + self.data).hexdigest()
+
+
+class WorkbookUnlockError(ValueError):
+    """A message safe to show in the workbook password form."""
+
+
+def excel_password_required(upload: Upload) -> bool:
+    """Office wraps encrypted .xlsx and .xlsm files in an OLE container."""
+    if Path(upload.name).suffix.lower() not in {".xlsx", ".xlsm"} or not upload.data.startswith(
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+        return False
+    try:
+        from olefile import OleFileIO
+    except ImportError:
+        # The password form can explain how to enable the missing support.
+        return True
+    try:
+        with OleFileIO(io.BytesIO(upload.data)) as container:
+            return container.exists("EncryptionInfo") and container.exists("EncryptedPackage")
+    except (OSError, ValueError):
+        return False
+
+
+def unlock_excel_upload(upload: Upload, password: str) -> Upload:
+    if not password:
+        raise WorkbookUnlockError("Enter the workbook password.")
+    try:
+        from msoffcrypto import OfficeFile
+        from msoffcrypto.exceptions import InvalidKeyError
+    except ImportError:
+        raise WorkbookUnlockError("Install the app requirements to enable Excel password support.") from None
+
+    with io.BytesIO(upload.data) as encrypted, io.BytesIO() as decrypted:
+        try:
+            workbook = OfficeFile(encrypted)
+            try:
+                workbook.load_key(password=password, verify_password=True)
+            except InvalidKeyError:
+                raise WorkbookUnlockError("Incorrect password. Try again.") from None
+            workbook.decrypt(decrypted, verify_integrity=True)
+        except WorkbookUnlockError:
+            raise
+        except Exception:
+            raise WorkbookUnlockError("Could not unlock this workbook. Check that the file opens in Excel.") from None
+        return Upload(upload.name, decrypted.getvalue())
 
 
 @dataclass(frozen=True)
@@ -70,6 +116,7 @@ class PreparedCheck:
     database_info: Inspection | None
     files: tuple[PreparedUpload, ...] = ()
     database_error: str = ""
+    database_sheets: tuple[str, ...] = ()
 
 
 @dataclass
@@ -228,24 +275,32 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
     raise ValueError(header_error or raw_error or "The selected worksheet is empty.")
 
 
-def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedCheck:
+def prepare_uploaded_check(database: Upload, files: list[Upload], *,
+                           database_sheet: str | None = None) -> PreparedCheck:
     """Detect upload layouts against one database without retaining row data."""
     with tempfile.TemporaryDirectory(prefix="chcode_detect_") as folder:
         root = Path(folder)
+        database_sheets = ()
         try:
+            if excel_password_required(database):
+                raise ValueError("Unlock this password-protected workbook to check it.")
             database_path = _write_upload(root / "database", database)
             database_sheets = tuple(sheet_names(database_path))
             selected_sheets = database_sheets
-            active_sheet = next((sheet for sheet in database_sheets if sheet.strip().casefold() == "active"), "")
-            if active_sheet:
-                try:
-                    active_headers = read_table(database_path, active_sheet, headers_only=True).headers
-                except ValueError:
-                    active_headers = []
-                if is_cimb_database(active_headers):
-                    # CIMB's POUT, WAIVER and other tabs are separate populations.
-                    # Only ACTIVE establishes the database for campaign checks.
-                    selected_sheets = (active_sheet,)
+            if database_sheet is not None:
+                if database_sheet not in database_sheets:
+                    raise ValueError(f"Worksheet '{database_sheet}' was not found in the database.")
+                selected_sheets = (database_sheet,)
+            else:
+                active_sheet = next((sheet for sheet in database_sheets if sheet.strip().casefold() == "active"), "")
+                if active_sheet:
+                    try:
+                        active_headers = read_table(database_path, active_sheet, headers_only=True).headers
+                    except ValueError:
+                        active_headers = []
+                    if is_cimb_database(active_headers):
+                        # In Automatic mode, CIMB uses ACTIVE for campaign checks.
+                        selected_sheets = (active_sheet,)
             candidates = []
             database_errors = []
             for sheet in selected_sheets:
@@ -261,10 +316,12 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                 except ValueError as error:
                     database_errors.append(str(error))
             if not candidates:
+                if database_sheet is not None and not database_errors:
+                    raise ValueError(f"Worksheet '{database_sheet}' has no supported database lookup column.")
                 raise ValueError(database_errors[0] if database_errors else
                                  "The database must have a CHCODE header (CHCODE, primary_key, or indexone_uid), supported DataGrid headers, or the SBF SALAD / PL endorsement columns: caseNo, caseAccountNo, caseCustomerName, caseCustomerEmail, and Collector.")
             if len(candidates) > 1:
-                raise ValueError("Multiple database worksheets have supported headers. Upload a workbook with one database worksheet.")
+                raise ValueError("Multiple database worksheets have supported headers. Select a worksheet or upload it as a separate workbook.")
             table, database_column, inferred_database = candidates[0]
             key_position = table.headers.index(database_column)
             database_keys = {normalize(values[key_position], Options()) for _, values in table.rows}
@@ -275,11 +332,13 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                                        database_column, table.header_row)
             database_source = UploadedSource(database, table.sheet, database_column)
         except Exception as error:
-            return PreparedCheck(None, None, database_error=str(error))
+            return PreparedCheck(None, None, database_error=str(error), database_sheets=database_sheets)
 
         prepared = []
         for index, upload in enumerate(files):
             try:
+                if excel_password_required(upload):
+                    raise ValueError("Unlock this password-protected workbook to check it.")
                 path = _write_upload(root / "files" / str(index), upload)
                 names = tuple(sheet_names(path))
                 candidates = []
@@ -359,7 +418,7 @@ def prepare_uploaded_check(database: Upload, files: list[Upload]) -> PreparedChe
                 message = str(error)
                 source = UploadedSource(upload, "", "CHCODE", detection_error=message)
                 prepared.append(PreparedUpload(source, error=message))
-        return PreparedCheck(database_source, database_info, tuple(prepared))
+        return PreparedCheck(database_source, database_info, tuple(prepared), database_sheets=database_sheets)
 
 
 def run_prepared_check(prepared: PreparedCheck,

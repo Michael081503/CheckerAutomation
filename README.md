@@ -8,9 +8,11 @@ Results use the full browser width, with more room for long filenames in **File 
 
 After checking, setup and detection explanations disappear. The overview shows each difference on separate **Your file** and **Database** lines, with long values wrapping and empty values labeled **(blank)**. Multiple differences in a row are separated for easier review, and issues stack into labeled cards on small screens. Field names, mappings, skipped-row information and full differences remain available in the per-file details and Excel report. Replacing an upload clears the results and restores the detection summary.
 
+When an Excel database or blast (`.xlsx` or `.xlsm`) requires a password to open, a password field appears below the uploads. Enter the password and select **Unlock file**. An incorrect password clears the field so you can try again. An unlocked workbook is available for the current session while it remains uploaded. The checker discards the password after each attempt.
+
 ## CIMB email files and masterfiles
 
-Double-click **Start Checker.bat**. Upload the CIMB masterfile under **Add your databases**, add the campaign CSV under **Add files to check**, and click **Check files**. The automatic checker recognizes headers rather than filenames or dates. In a CIMB masterfile with an `ACTIVE` worksheet, it checks only that sheet; `POUT`, `WAIVER`, and the other worksheets do not supply replacement matches. A standalone worksheet with the same master columns is also supported.
+Double-click **Start Checker.bat**. Upload the CIMB masterfile under **Add your databases**, add the campaign CSV under **Add files to check**, and click **Check files**. The automatic checker recognizes headers rather than filenames or dates. With **Automatic** selected, a CIMB masterfile with a recognized `ACTIVE` worksheet uses that worksheet for the check. A standalone worksheet with the same master columns is also supported.
 
 | Campaign column | Master column | Check |
 | --- | --- | --- |
@@ -246,7 +248,7 @@ Uploaded data is processed on the app server. Each browser session keeps its own
 
 1. Add one or more database `.xlsx`, `.xlsm`, or `.csv` files in **Add your databases**.
 2. Add multiple files in **Add files to check**. Excel and CSV files can be mixed, including files with and without headers.
-3. Review the detection summary for each file's worksheet, header row, lookup column, and status. The database needs a `CHCODE`, `primary_key`, or `indexone_uid` header, supported DataGrid or endorsement headers, or a account identifier with unique populated values for automatic inference. If a workbook has multiple supported worksheets, save the intended worksheet as a separate file and upload it.
+3. For each database workbook with multiple sheets, choose the tab in **Worksheet for [filename]** or leave **Automatic** selected. Review the detection summary for the worksheet, header row, lookup column, and status. The database needs a `CHCODE`, `primary_key`, or `indexone_uid` header, supported DataGrid or endorsement headers, or an account identifier with unique populated values for automatic inference.
 4. Click **Check files** to compare your uploaded rows against every database; smaller campaign subsets are supported.
 5. Read the compact results, then expand a file to see its **Issues**, **Rows**, or **Fields checked**. Row previews default to entries needing review when issues exist.
 6. Click **Download Excel report** for every original row, changed value, and field mapping.
@@ -516,7 +518,7 @@ Identical rows are paired first. Remaining rows with the same lookup key are pai
 ## File and matching rules
 
 - Column headers are detected from `CHCODE`, supported identifier headers such as `primary_key` and `indexone_uid`, or supported database layouts; titles, notes, and blank rows above them are skipped. The strict reader requires a name for every data column. Automatic assignment-template and unfamiliar-layout inspection can label populated unnamed columns, such as `Unnamed column K`, without shifting or discarding values. Files without headers compare ID values across blast columns and keep row 1. With headers, later repeated names get visible suffixes, such as `CHCode [2]` or `blank [2]`; every column and its values are preserved. The first `CHCODE` column takes priority in ordinary CHCODE layouts. Header comparisons ignore letter case and outer spaces.
-- The app selects a single supported worksheet automatically. A workbook with multiple supported worksheets needs to be split into separate files, so no worksheet is silently omitted.
+- The app checks one worksheet per database workbook. Choose a worksheet when the workbook contains multiple supported tabs. Each uploaded blast workbook needs one eligible worksheet.
 - Text comparisons ignore letter case and trim outer spaces. Product-family aliases are recognized without case differences.
 - Text key `00123` remains distinct from `123`. Store keys and account numbers as text when leading zeros matter; zeros shown only by Excel number formatting are not part of the stored value.
 - Numeric Excel `123` and `123.0` match text `123`. Lookup keys always use text comparison rules.

@@ -109,6 +109,10 @@ class CloudStartupTests(unittest.TestCase):
             if sys.argv[1] == "previous-headerless-matching":
                 checker.COMPARISON_VERSION = 16
                 web_checker.AUTO_DETECTION_VERSION = 24
+            if sys.argv[1] == "previous-password-support":
+                web_checker.AUTO_DETECTION_VERSION = 25
+            if sys.argv[1] == "previous-worksheet-selection":
+                web_checker.AUTO_DETECTION_VERSION = 26
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -120,7 +124,7 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 25
+                assert web_checker.AUTO_DETECTION_VERSION == 27
                 assert checker.COMPARISON_VERSION == 17
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
@@ -139,7 +143,8 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-optional-identifiers", "previous-generic-matching", "previous-salad-email",
                             "previous-balance-viber", "previous-discount-export", "previous-hsbc-sms-discount",
                             "previous-blank-database-keys", "previous-cimb", "previous-cimb-email",
-                            "previous-blast-matching", "previous-headerless-matching")
+                            "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
+                            "previous-worksheet-selection")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

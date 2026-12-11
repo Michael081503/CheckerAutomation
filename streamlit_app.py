@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+from collections import Counter
 from html import escape
 
 import streamlit as st
@@ -23,12 +24,14 @@ if _engine_refreshed:
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 25:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 27:
     importlib.invalidate_caches()
     importlib.reload(_web_checker)
 
 from checker import Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column
-from web_checker import AUTO_DETECTION_VERSION, Upload, configuration_signature, prepare_uploaded_check, run_prepared_check, run_prepared_checks
+from web_checker import (AUTO_DETECTION_VERSION, Upload, WorkbookUnlockError, configuration_signature,
+                         excel_password_required, prepare_uploaded_check, run_prepared_check, run_prepared_checks,
+                         unlock_excel_upload)
 
 PREVIEW_LIMIT = 500
 PASSED = {"EXACT MATCH", "MAPPED ROWS MATCH", "SAME ROWS"}
@@ -52,6 +55,37 @@ def comparison_text(value):
 def reset_results():
     st.session_state.pop("check_run", None)
     st.session_state.pop("check_signature", None)
+
+
+def unlock_workbook(upload, fingerprint, password_key):
+    password = st.session_state.pop(password_key, "")
+    try:
+        st.session_state.setdefault("unlocked_workbooks", {})[fingerprint] = unlock_excel_upload(upload, password)
+    except WorkbookUnlockError as error:
+        st.session_state.setdefault("workbook_unlock_errors", {})[fingerprint] = str(error)
+
+
+def prompt_for_workbook_passwords(uploads):
+    upload_keys = [upload.fingerprint if excel_password_required(upload) else None for upload in uploads]
+    protected = {key: upload for key, upload in zip(upload_keys, uploads) if key is not None}
+    unlocked = st.session_state.get("unlocked_workbooks", {})
+    for key in unlocked.keys() - protected.keys():
+        del unlocked[key]
+    if protected:
+        st.session_state.unlocked_workbooks = unlocked
+    else:
+        st.session_state.pop("unlocked_workbooks", None)
+    errors = st.session_state.pop("workbook_unlock_errors", {})
+    for key, upload in protected.items():
+        if key in unlocked:
+            continue
+        password_key = f"workbook_password_{key}"
+        with st.form(f"unlock_form_{key}", clear_on_submit=True):
+            st.text_input(f"Password for {upload.name}", type="password", key=password_key)
+            st.form_submit_button("Unlock file", on_click=unlock_workbook, args=(upload, key, password_key))
+            if key in errors:
+                st.error(errors[key])
+    return [unlocked.get(key, upload) for key, upload in zip(upload_keys, uploads)]
 
 
 def apply_style():
@@ -436,7 +470,17 @@ def main():
             database_files = [database_files]
         database_uploads = [Upload(file.name, file.getvalue()) for file in database_files]
         file_uploads = [Upload(file.name, file.getvalue()) for file in uploaded_files]
-        current_inputs = (AUTO_DETECTION_VERSION, tuple(upload.fingerprint for upload in database_uploads),
+        database_count = len(database_uploads)
+        uploads = prompt_for_workbook_passwords(database_uploads + file_uploads)
+        database_uploads, file_uploads = uploads[:database_count], uploads[database_count:]
+        database_fingerprints = tuple(upload.fingerprint for upload in database_uploads)
+        occurrences = Counter()
+        worksheet_keys = []
+        for fingerprint in database_fingerprints:
+            worksheet_keys.append(f"database_worksheet_{fingerprint}_{occurrences[fingerprint]}")
+            occurrences[fingerprint] += 1
+        selected_sheets = tuple(st.session_state.get(key) or None for key in worksheet_keys)
+        current_inputs = (AUTO_DETECTION_VERSION, tuple(zip(database_fingerprints, selected_sheets)),
                           tuple(upload.fingerprint for upload in file_uploads))
         if st.session_state.get("input_signature") != current_inputs:
             reset_results()
@@ -447,14 +491,20 @@ def main():
         if database_uploads:
             if "preparation" not in st.session_state:
                 with st.spinner("Detecting worksheets, headers, and lookup columns..."):
-                    st.session_state.preparation = [prepare_uploaded_check(database, file_uploads)
-                                                    for database in database_uploads]
+                    st.session_state.preparation = [prepare_uploaded_check(database, file_uploads, database_sheet=sheet)
+                                                    for database, sheet in zip(database_uploads, selected_sheets)]
             preparations = st.session_state.preparation
 
         ready = bool(preparations and file_uploads and all(
             item.database and not item.database_error for item in preparations))
         with st.container(key="check_preparation"):
-            for database_upload, prepared in zip(database_uploads, preparations):
+            for database_upload, prepared, worksheet_key in zip(database_uploads, preparations, worksheet_keys):
+                if len(prepared.database_sheets) > 1:
+                    automatic_label = "Automatic"
+                    while automatic_label in prepared.database_sheets:
+                        automatic_label += " (default)"
+                    st.selectbox(f"Worksheet for {database_upload.name}", ("", *prepared.database_sheets),
+                                 format_func=lambda sheet, label=automatic_label: sheet or label, key=worksheet_key)
                 render_preparation(prepared, database_upload)
             if not database_uploads:
                 st.caption("Add a database and your files to get started. Excel and CSV are supported.")

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import BinaryIO, Callable, Iterable
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.cell import ERROR_CODES
 from openpyxl.cell.text import Text
 from openpyxl.reader.excel import ExcelReader
 from openpyxl.styles.stylesheet import apply_stylesheet
@@ -24,7 +25,7 @@ from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
 from openpyxl.xml.functions import iterparse
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 25
+COMPARISON_VERSION = 26
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -624,7 +625,7 @@ def _iter_excel_strings(source):
 
 
 class _LazyExcelStrings:
-    """Resolve shared-string indices as the preview reaches them."""
+    """Resolve shared-string indices as the selected worksheet reaches them."""
 
     def __init__(self, source):
         self.values = []
@@ -637,13 +638,15 @@ class _LazyExcelStrings:
         return self.values[index]
 
 
-def preview_header(path: Path, source: BinaryIO, sheet: str | None, header_row: int) -> tuple[list[str], Table]:
-    """Read worksheet metadata and the selected header without loading the table."""
-    _validate(path, require_file=False)
-    if header_row < 1:
-        raise ValueError("Choose a positive header row number for a file with headers.")
-    if path.suffix.lower() == ".csv":
-        return ["CSV"], _read_csv_header(path, source, header_row)
+class _StreamingWorksheet(ReadOnlyWorksheet):
+    def _get_size(self):
+        # The table reader uses actual cells. A sheet without a dimension tag
+        # would otherwise be scanned to the end before reading any rows.
+        pass
+
+
+@contextmanager
+def _open_excel_worksheet(path: Path, source: BinaryIO, sheet: str | None):
     with _excel_metadata(source) as (reader, sheets), ExitStack() as strings:
         selected = sheet or next(iter(sheets), None)
         if selected not in sheets:
@@ -654,9 +657,19 @@ def preview_header(path: Path, source: BinaryIO, sheet: str | None, header_row: 
         part = reader.package.find(SHARED_STRINGS)
         shared = _LazyExcelStrings(strings.enter_context(reader.archive.open(part.PartName[1:]))) if part else []
         apply_stylesheet(reader.archive, reader.wb)
-        worksheet = ReadOnlyWorksheet(reader.wb, selected, rel.target, shared)
-        return list(sheets), _worksheet_table(worksheet, path, headers_only=True,
-                                              allow_unnamed_headers=True, header_row=header_row)
+        yield list(sheets), _StreamingWorksheet(reader.wb, selected, rel.target, shared)
+
+
+def preview_header(path: Path, source: BinaryIO, sheet: str | None, header_row: int) -> tuple[list[str], Table]:
+    """Read worksheet metadata and the selected header without loading the table."""
+    _validate(path, require_file=False)
+    if header_row < 1:
+        raise ValueError("Choose a positive header row number for a file with headers.")
+    if path.suffix.lower() == ".csv":
+        return ["CSV"], _read_csv_header(path, source, header_row)
+    with _open_excel_worksheet(path, source, sheet) as (sheets, worksheet):
+        return sheets, _worksheet_table(worksheet, path, headers_only=True,
+                                        allow_unnamed_headers=True, header_row=header_row)
 
 
 def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = False,
@@ -695,6 +708,11 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
         return _table(path, "CSV", reader, has_headers=has_headers, headers_only=headers_only,
                       allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column,
                       header_row=header_row)
+    if header_row is not None:
+        with path.open("rb") as source, _open_excel_worksheet(path, source, sheet) as (_, worksheet):
+            return _worksheet_table(worksheet, path, has_headers=has_headers, headers_only=headers_only,
+                                    allow_unnamed_headers=allow_unnamed_headers,
+                                    allow_single_column=allow_single_column, header_row=header_row)
     with path.open("rb") as source, closing(load_workbook(source, read_only=True, data_only=True)) as book:
         return _read_excel_table(book, path, sheet, has_headers=has_headers, headers_only=headers_only,
                                  allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column,
@@ -1458,20 +1476,23 @@ def check_files(database: Source, files: list[Source], options: Options,
     return results
 
 
-def export_report(path: Path, database: Source, options: Options, results: list[FileResult],
+def export_report(path: Path | BinaryIO, database: Source, options: Options, results: list[FileResult],
                   *, databases: tuple[Source, ...] = (), cms_results: Iterable[FileResult] = ()) -> None:
     from openpyxl.cell import WriteOnlyCell
 
     book = Workbook(write_only=True)
 
-    def append(sheet, values):
-        cells = []
+    def report_cells(sheet, values):
         for value in values:
-            cell = WriteOnlyCell(sheet, value=value)
-            if isinstance(value, str):
+            if isinstance(value, str) and (value.startswith("=") or value in ERROR_CODES):
+                cell = WriteOnlyCell(sheet, value=value)
                 cell.data_type = "s"
-            cells.append(cell)
-        sheet.append(cells)
+                yield cell
+            else:
+                yield value
+
+    def append(sheet, values):
+        sheet.append(report_cells(sheet, values))
 
     summary = book.create_sheet("Summary")
     append(summary, ["Database", "; ".join(str(item.path) for item in databases) if databases else str(database.path)])
@@ -1638,6 +1659,12 @@ def export_report(path: Path, database: Source, options: Options, results: list[
     # Save beside the destination first, then replace atomically.
     import os
     import tempfile
+    if not isinstance(path, (str, os.PathLike)):
+        try:
+            book.save(path)
+        finally:
+            book.close()
+        return
     destination = Path(path)
     temporary = None
     try:

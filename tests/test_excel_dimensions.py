@@ -4,10 +4,13 @@ import io
 import re
 import tempfile
 import unittest
+from datetime import date, datetime
 from pathlib import Path
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 from checker import ColumnMapping, Options, Source, check_files, match_column, read_table
 from web_checker import Upload, inspect_upload, prepare_uploaded_check, run_prepared_check
@@ -76,6 +79,22 @@ class ExcelDimensionTests(unittest.TestCase):
         table = read_table(path, has_headers=False)
         self.assertEqual(table.header_row, None)
         self.assertEqual(table.rows, [(1, ("Alice Smith", "00123")), (2, ("Bob Jones", "00456"))])
+
+    def test_explicit_sheet_reads_header_and_data_without_a_dimension_scan(self):
+        path = self.folder / "manual.xlsx"
+        book = Workbook(write_only=True)
+        book.create_sheet("Other").append(["Unselected"])
+        sheet = book.create_sheet("Selected")
+        sheet.append(["Export"])
+        sheet.append(["Reference", None, "Date"])
+        sheet.append(["00123", "Original value", date(2026, 12, 11)])
+        book.save(path)
+
+        with patch.object(ReadOnlyWorksheet, "_get_size", side_effect=AssertionError("Unexpected dimension scan")):
+            info = inspect_upload(Upload(path.name, path.read_bytes()), "Selected", header_row=2)
+            table = read_table(path, "Selected", header_row=2, allow_unnamed_headers=True)
+        self.assertEqual(info.headers, ("Reference", "Unnamed column B", "Date"))
+        self.assertEqual(table.rows, [(3, ("00123", "Original value", datetime(2026, 12, 11)))])
 
     def test_four_blasts_use_primary_key_and_all_six_mapped_fields(self):
         path = self.database()

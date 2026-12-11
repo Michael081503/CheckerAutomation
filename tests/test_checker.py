@@ -194,8 +194,9 @@ class CheckerTests(unittest.TestCase):
             check_files(self.source(db), [], Options(), cancelled=lambda: True)
 
     def test_report_round_trip_preserves_text_and_original_columns(self):
-        db = self.csv("db.csv", [["CHCODE", "Name"], ["=1+1", "=SUM(1,2)"], ["00123", "Alice"]])
-        target = self.csv("target.csv", [["CHCODE", "Name"], ["=1+1", "=SUM(1,2)"], ["00123", "Alice"]])
+        rows = [["CHCODE", "Name"], ["=1+1", "=SUM(1,2)"], ["00123", "#N/A"]]
+        db = self.csv("db.csv", rows)
+        target = self.csv("target.csv", rows)
         source = self.source(db)
         results = check_files(source, [self.source(target)], Options())
         report = self.folder / "report.xlsx"
@@ -209,6 +210,8 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(sheet["E2"].value, "=SUM(1,2)")
             self.assertEqual(sheet["E2"].data_type, "s")
             self.assertEqual(sheet["D3"].value, "00123")
+            self.assertEqual(sheet["E3"].value, "#N/A")
+            self.assertEqual(sheet["E3"].data_type, "s")
             self.assertEqual(sheet["C2"].value, "2")
             self.assertEqual(book["Summary"]["F9"].value, 2)
         finally:

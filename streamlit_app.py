@@ -16,14 +16,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 25)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 26)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 37:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 38:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     import cms_checker as _cms_checker
@@ -34,7 +34,7 @@ if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 37:
 from checker import ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column, suggest_manual_mappings
 from web_checker import (AUTOMATIC_OPTIONS, AUTO_DETECTION_VERSION, PreparedCheck, PreparedUpload, Upload,
                          UploadedSource, WorkbookUnlockError, configuration_signature, excel_password_required,
-                         inspect_upload, prepare_cms_files, prepare_uploaded_check, run_prepared_check,
+                         inspect_upload, prepare_cms_files, prepare_uploaded_check,
                          run_prepared_checks, saved_cms_reference, unlock_excel_upload, upload_sheets)
 
 PREVIEW_LIMIT = 500
@@ -371,7 +371,8 @@ def render_results(run):
         .stMainBlockContainer > [data-testid="stVerticalBlock"] {gap: .6rem !important;}
         </style>""", unsafe_allow_html=True)
     with download:
-        st.download_button("Download Excel report", data=run.report, file_name="CHCODE_check_report.xlsx",
+        report_data = (lambda: run.report) if run.options.manual else run.report
+        st.download_button("Download Excel report", data=report_data, file_name="CHCODE_check_report.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                            key="download_report", type="secondary", on_click="ignore", width="stretch")
     columns = st.columns(3)
@@ -788,13 +789,9 @@ def main():
 
             try:
                 with st.spinner("Checking your files..."):
-                    if cms_files:
-                        st.session_state.check_run = run_prepared_checks(
-                            preparations, update, cms_reference=cms_reference, cms_files=cms_files)
-                    else:
-                        st.session_state.check_run = (run_prepared_check(preparations[0], update, options=options)
-                                                      if len(preparations) == 1 else
-                                                      run_prepared_checks(preparations, update, options=options))
+                    st.session_state.check_run = run_prepared_checks(
+                        preparations, update, options=options, cms_reference=cms_reference, cms_files=cms_files,
+                        defer_report=manual)
                     st.session_state.check_signature = signature
             except Exception as error:
                 st.error(f"Unable to complete the check: {error}")

@@ -24,7 +24,7 @@ from checker import (
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 from cms_checker import CmsWorksheetError, check_cms_table, find_cms_table, read_cms_roster
 
-AUTO_DETECTION_VERSION = 37
+AUTO_DETECTION_VERSION = 38
 AUTOMATIC_OPTIONS = Options(mapped_fields=True, require_flow_stage=True, allow_missing_flow_stage=True)
 
 
@@ -144,9 +144,15 @@ class CheckRun:
     database: Source
     options: Options
     results: list[FileResult]
-    report: bytes
     databases: tuple[Source, ...] = ()
     cms_results: tuple[FileResult, ...] = ()
+
+    @cached_property
+    def report(self) -> bytes:
+        with io.BytesIO() as stream:
+            export_report(stream, self.database, self.options, self.results, databases=self.databases,
+                          cms_results=self.cms_results)
+            return stream.getvalue()
 
     @property
     def all_results(self) -> list[FileResult]:
@@ -550,7 +556,7 @@ def run_prepared_check(prepared: PreparedCheck,
 def run_prepared_checks(prepared: list[PreparedCheck],
                         progress: Callable[[int, int, FileResult], None] | None = None, *,
                         cms_reference: Upload | None = None, cms_files: tuple[PreparedCmsFile, ...] = (),
-                        options: Options = AUTOMATIC_OPTIONS) -> CheckRun:
+                        options: Options = AUTOMATIC_OPTIONS, defer_report: bool = False) -> CheckRun:
     """Check every uploaded file against every database; no database is a fallback."""
     if not prepared and not cms_files:
         raise ValueError("Upload at least one database.")
@@ -560,7 +566,8 @@ def run_prepared_checks(prepared: list[PreparedCheck],
     return run_uploaded_checks([item.database for item in prepared],
                                [[item.source for item in check.files] for check in prepared],
                                options, progress, cms_reference=cms_reference, cms_files=cms_files,
-                               database_tables=tuple(item.database_table for item in prepared))
+                               database_tables=tuple(item.database_table for item in prepared),
+                               defer_report=defer_report)
 
 
 def configuration_signature(database: UploadedSource, files: list[UploadedSource], options: Options) -> str:
@@ -617,7 +624,8 @@ def _run_cms_files(root: Path, reference: Upload | None, files: tuple[PreparedCm
 def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[UploadedSource]], options: Options,
                         progress: Callable[[int, int, FileResult], None] | None = None, *,
                         cms_reference: Upload | None = None, cms_files: tuple[PreparedCmsFile, ...] = (),
-                        database_tables: tuple[Table | None, ...] | None = None) -> CheckRun:
+                        database_tables: tuple[Table | None, ...] | None = None,
+                        defer_report: bool = False) -> CheckRun:
     if len(databases) != len(file_groups) or (not databases and not cms_files):
         raise ValueError("Provide a file group for each database.")
     if any(not files for files in file_groups):
@@ -672,9 +680,7 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
             if not displayed_databases:
                 displayed_databases.append(cms_database)
                 results, cms_results = cms_results, []
-        report_path = root / "report" / "CHCODE_check_report.xlsx"
-        report_path.parent.mkdir()
-        export_report(report_path, displayed_databases[0], options, results, databases=tuple(displayed_databases),
-                      cms_results=cms_results)
-        return CheckRun(displayed_databases[0], options, results, report_path.read_bytes(), tuple(displayed_databases),
-                        tuple(cms_results))
+    run = CheckRun(displayed_databases[0], options, results, tuple(displayed_databases), tuple(cms_results))
+    if not defer_report:
+        _ = run.report
+    return run

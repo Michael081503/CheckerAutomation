@@ -6,8 +6,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from openpyxl import load_workbook
+from streamlit import download_button
 from streamlit.testing.v1 import AppTest
 
+from checker import export_report
 from test_auto_detection import workbook_upload
 from test_password_uploads import encrypt_workbook
 from test_streamlit_app import BrowserFile
@@ -201,7 +203,14 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertFalse(self.app.multiselect)
         self.assertIn("email → EMAIL_ADDRESS\nname → NAME", [item.value for item in self.app.text])
 
-        check = self.check_files()
+        with (patch("web_checker.export_report", wraps=export_report) as export,
+              patch("streamlit.download_button", wraps=download_button) as download):
+            check = self.check_files()
+            export.assert_not_called()
+            get_report = download.call_args.kwargs["data"]
+            report_data = get_report()
+            self.assertIs(get_report(), report_data)
+            export.assert_called_once()
         result = check.results[0]
         self.assertEqual(result.database_match_column, "ACCOUNT_NUMBER")
         self.assertEqual([row[1] for row in result.records], ["MATCHED", "DIFFERENT", "NOT FOUND"])
@@ -209,7 +218,7 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertEqual([(issue[2], issue[4]) for issue in result.differences], [
             ("email → EMAIL_ADDRESS", "one@example.test"), ("name → NAME", "E De One"),
         ])
-        report = load_workbook(io.BytesIO(check.report), read_only=True)
+        report = load_workbook(io.BytesIO(report_data), read_only=True)
         try:
             self.assertIn("full LAST_NAME", report["Mappings 001"]["E4"].value)
         finally:

@@ -157,8 +157,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 37
-                assert checker.COMPARISON_VERSION == 25
+                assert web_checker.AUTO_DETECTION_VERSION == 38
+                assert checker.COMPARISON_VERSION == 26
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 

@@ -16,14 +16,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 23)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 24)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 35:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 36:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     import cms_checker as _cms_checker
@@ -643,13 +643,20 @@ def main():
         cms_ready = cms_reference is not None and not excel_password_required(cms_reference)
         database_uploads, file_uploads = uploads[:database_count], uploads[database_count:]
         database_fingerprints = tuple(upload.fingerprint for upload in database_uploads)
+        file_fingerprints = tuple(upload.fingerprint for upload in file_uploads)
         current_inputs = (AUTO_DETECTION_VERSION, manual, database_fingerprints, database_sheets,
-                          tuple(upload.fingerprint for upload in file_uploads), file_sheets,
+                          file_fingerprints, file_sheets,
                           cms_reference.fingerprint if cms_reference else None)
         if st.session_state.get("input_signature") != current_inputs:
             reset_results()
             st.session_state.pop("preparation", None)
-            st.session_state.pop("manual_inspections", None)
+            inspections = st.session_state.pop("manual_inspections", {})
+            if manual:
+                active = set(database_fingerprints + file_fingerprints)
+                st.session_state.manual_inspections = {
+                    key: value for key, value in inspections.items()
+                    if (key[0] if isinstance(key, tuple) else key) in active
+                }
             st.session_state.input_signature = current_inputs
 
         preparations = []

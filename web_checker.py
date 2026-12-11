@@ -19,12 +19,12 @@ from typing import Callable, Sequence
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
     MAYA_DATABASE_HEADERS, is_maya_database, is_maya_email_pair,
-    find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, read_table, sheet_names, suggest_mappings,
+    find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, preview_header, read_table, sheet_names, suggest_mappings,
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 from cms_checker import CmsWorksheetError, check_cms_table, find_cms_table, read_cms_roster
 
-AUTO_DETECTION_VERSION = 35
+AUTO_DETECTION_VERSION = 36
 AUTOMATIC_OPTIONS = Options(mapped_fields=True, require_flow_stage=True, allow_missing_flow_stage=True)
 
 
@@ -182,18 +182,23 @@ def _write_upload(directory: Path, upload: Upload) -> Path:
 
 
 def upload_sheets(upload: Upload) -> tuple[str, ...]:
-    with tempfile.TemporaryDirectory(prefix="chcode_inspect_") as folder:
-        return tuple(sheet_names(_write_upload(Path(folder), upload)))
+    with io.BytesIO(upload.data) as source:
+        return tuple(sheet_names(Path(clean_filename(upload.name)), source=source))
 
 
 def inspect_upload(upload: Upload, sheet: str | None = None, *, has_headers: bool = True,
                    header_row: int | None = None) -> Inspection:
+    if header_row is not None:
+        if not has_headers:
+            raise ValueError("Choose a positive header row number for a file with headers.")
+        with io.BytesIO(upload.data) as source:
+            names, table = preview_header(Path(clean_filename(upload.name)), source, sheet, header_row)
+        return Inspection(tuple(names), table.sheet, tuple(table.headers), "", table.header_row)
     with tempfile.TemporaryDirectory(prefix="chcode_inspect_") as folder:
         path = _write_upload(Path(folder), upload)
         with open_table_reader(path) as (names, read):
-            table = read(sheet or names[0], headers_only=True, has_headers=has_headers,
-                         allow_unnamed_headers=header_row is not None, header_row=header_row)
-        column = match_column(table.headers) if header_row is None else ""
+            table = read(sheet or names[0], headers_only=True, has_headers=has_headers)
+        column = match_column(table.headers)
         return Inspection(tuple(names), table.sheet, tuple(table.headers), column, table.header_row, has_headers)
 
 

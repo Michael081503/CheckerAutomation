@@ -3,21 +3,28 @@
 from __future__ import annotations
 
 import csv
+import io
 import re
 from collections import defaultdict, deque
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
 from itertools import chain, islice
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import BinaryIO, Callable, Iterable
 
 from openpyxl import Workbook, load_workbook
+from openpyxl.cell.text import Text
+from openpyxl.reader.excel import ExcelReader
+from openpyxl.styles.stylesheet import apply_stylesheet
+from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
+from openpyxl.xml.functions import iterparse
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 23
+COMPARISON_VERSION = 24
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -127,22 +134,29 @@ class Cancelled(Exception):
     pass
 
 
-def _validate(path: Path) -> None:
+def _validate(path: Path, *, require_file: bool = True) -> None:
     if path.suffix.lower() not in SUPPORTED_EXTENSIONS:
         raise ValueError("Choose an .xlsx, .xlsm, or .csv file. Convert older .xls files to .xlsx first.")
-    if not path.is_file():
+    if require_file and not path.is_file():
         raise ValueError(f"File no longer exists: {path.name}")
 
 
-def sheet_names(path: Path) -> list[str]:
-    _validate(path)
+@contextmanager
+def _excel_metadata(source: Path | BinaryIO):
+    reader = ExcelReader(source, read_only=True, data_only=True, keep_links=False)
+    with reader.archive:
+        reader.read_manifest()
+        reader.read_workbook()
+        sheets = {sheet.name: rel for sheet, rel in reader.parser.find_sheets() if rel.target in reader.valid_files}
+        yield reader, sheets
+
+
+def sheet_names(path: Path, *, source: BinaryIO | None = None) -> list[str]:
+    _validate(path, require_file=source is None)
     if path.suffix.lower() == ".csv":
         return ["CSV"]
-    book = load_workbook(path, read_only=True, data_only=True)
-    try:
-        return book.sheetnames
-    finally:
-        book.close()
+    with _excel_metadata(source if source is not None else path) as (_, sheets):
+        return list(sheets)
 
 
 def _has_chcode(values: Iterable) -> bool:
@@ -575,6 +589,76 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
     return Table(path, sheet, headers, records, header_row=header_row)
 
 
+def _sniff_csv_dialect(sample):
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",;\t|")
+    except csv.Error:
+        return csv.excel
+
+
+def _read_csv_header(path: Path, source: BinaryIO, header_row: int) -> Table:
+    for encoding in ("utf-8-sig", "cp1252"):
+        source.seek(0)
+        stream = io.TextIOWrapper(source, encoding=encoding)
+        try:
+            for _ in islice(stream, header_row - 1):
+                pass
+            dialect = _sniff_csv_dialect(stream.read(65536))
+            stream.seek(0)
+            rows = csv.reader(stream, dialect, quotechar='"', doublequote=True)
+            return _table(path, "CSV", rows, headers_only=True, allow_unnamed_headers=True, header_row=header_row)
+        except UnicodeDecodeError:
+            if encoding == "cp1252":
+                raise
+        finally:
+            stream.detach()
+
+
+def _iter_excel_strings(source):
+    string_tag = f"{{{SHEET_MAIN_NS}}}si"
+    for _, element in iterparse(source):
+        if element.tag == string_tag:
+            text = Text.from_tree(element).content.replace("x005F_", "")
+            element.clear()
+            yield text
+
+
+class _LazyExcelStrings:
+    """Resolve shared-string indices as the preview reaches them."""
+
+    def __init__(self, source):
+        self.values = []
+        self.remaining = _iter_excel_strings(source)
+
+    def __getitem__(self, index):
+        needed = index + 1 - len(self.values)
+        if needed > 0:
+            self.values.extend(islice(self.remaining, needed))
+        return self.values[index]
+
+
+def preview_header(path: Path, source: BinaryIO, sheet: str | None, header_row: int) -> tuple[list[str], Table]:
+    """Read worksheet metadata and the selected header without loading the table."""
+    _validate(path, require_file=False)
+    if header_row < 1:
+        raise ValueError("Choose a positive header row number for a file with headers.")
+    if path.suffix.lower() == ".csv":
+        return ["CSV"], _read_csv_header(path, source, header_row)
+    with _excel_metadata(source) as (reader, sheets), ExitStack() as strings:
+        selected = sheet or next(iter(sheets), None)
+        if selected not in sheets:
+            raise ValueError(f"Sheet '{selected}' no longer exists in {path.name}.")
+        rel = sheets[selected]
+        if "chartsheet" in rel.Type:
+            raise ValueError(f"Sheet '{selected}' does not contain cells.")
+        part = reader.package.find(SHARED_STRINGS)
+        shared = _LazyExcelStrings(strings.enter_context(reader.archive.open(part.PartName[1:]))) if part else []
+        apply_stylesheet(reader.archive, reader.wb)
+        worksheet = ReadOnlyWorksheet(reader.wb, selected, rel.target, shared)
+        return list(sheets), _worksheet_table(worksheet, path, headers_only=True,
+                                              allow_unnamed_headers=True, header_row=header_row)
+
+
 def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = False,
                has_headers: bool = True, allow_unnamed_headers: bool = False,
                allow_single_column: bool = False, header_row: int | None = None) -> Table:
@@ -585,17 +669,13 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
             contents = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
             contents = path.read_text(encoding="cp1252")
-        import io
         sample = contents[:65536]
         if header_row is not None and header_row > 1:
             stream = io.StringIO(contents, newline="")
             for _ in islice(stream, header_row - 1):
                 pass
             sample = stream.read(65536)
-        try:
-            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
-        except csv.Error:
-            dialect = csv.excel
+        dialect = _sniff_csv_dialect(sample)
         delimiter = dialect.delimiter
         if has_headers and header_row is None:
             # Preambles with different row widths can defeat Sniffer. Recover
@@ -625,11 +705,14 @@ def _read_excel_table(book, path: Path, sheet: str | None, **options) -> Table:
     selected = sheet or book.sheetnames[0]
     if selected not in book.sheetnames:
         raise ValueError(f"Sheet '{selected}' no longer exists in {path.name}.")
-    worksheet = book[selected]
+    return _worksheet_table(book[selected], path, **options)
+
+
+def _worksheet_table(worksheet, path: Path, **options) -> Table:
     # Read actual cells even when the dimensions in the export are stale.
     worksheet.reset_dimensions()
     with closing(worksheet.iter_rows(min_row=1, values_only=True)) as rows:
-        return _table(path, selected, rows, **options)
+        return _table(path, worksheet.title, rows, **options)
 
 
 @contextmanager

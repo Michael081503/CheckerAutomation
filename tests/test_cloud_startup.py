@@ -138,6 +138,10 @@ class CloudStartupTests(unittest.TestCase):
                 checker.COMPARISON_VERSION = 22
                 web_checker.AUTO_DETECTION_VERSION = 34
                 del web_checker.upload_sheets
+            if sys.argv[1] == "previous-manual-checker":
+                checker.COMPARISON_VERSION = 23
+                web_checker.AUTO_DETECTION_VERSION = 35
+                del checker.preview_header
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -149,8 +153,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 35
-                assert checker.COMPARISON_VERSION == 23
+                assert web_checker.AUTO_DETECTION_VERSION == 36
+                assert checker.COMPARISON_VERSION == 24
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
@@ -171,7 +175,7 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
                             "previous-worksheet-selection", "previous-cms-reference", "previous-sparse-matching",
                             "previous-bpi-mapping", "previous-row-matching", "previous-value-matching",
-                            "previous-automatic-checker")
+                            "previous-automatic-checker", "previous-manual-checker")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

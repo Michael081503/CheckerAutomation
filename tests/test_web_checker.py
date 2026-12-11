@@ -4,12 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from openpyxl import Workbook, load_workbook
 
 from checker import ColumnMapping, Options
 from web_checker import (Upload, UploadedSource, clean_filename, configuration_signature, inspect_upload,
-                         prepare_uploaded_check, run_prepared_check, run_uploaded_check)
+                         prepare_uploaded_check, run_prepared_check, run_uploaded_check, upload_sheets)
 
 
 def csv_upload(name, rows):
@@ -28,6 +29,28 @@ def xlsx_upload(name, rows):
     finally:
         book.close()
     return Upload(name, stream.getvalue())
+
+
+def shared_string_upload(trailing_strings=1):
+    original = xlsx_upload("shared.xlsx", [[0, None, 1]])
+    result = io.BytesIO()
+    with ZipFile(io.BytesIO(original.data)) as source, ZipFile(result, "w", ZIP_DEFLATED) as target:
+        for name in source.namelist():
+            data = source.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                data = data.replace(b't="n"', b't="s"')
+            if name == "[Content_Types].xml":
+                data = data.replace(b"</Types>", b'<Override PartName="/xl/sharedStrings.xml" '
+                                    b'ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>'
+                                    b'</Types>')
+            target.writestr(name, data)
+        with target.open("xl/sharedStrings.xml", "w") as strings:
+            strings.write(b'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                          b'<si><t>Reference</t></si><si><r><t>Custo</t></r><r><t>mer</t></r></si>')
+            for index in range(trailing_strings):
+                strings.write(f"<si><t>Data value {index:08d}</t></si>".encode())
+            strings.write(b"</sst>")
+    return Upload(original.name, result.getvalue())
 
 
 def database_upload():
@@ -131,6 +154,25 @@ class WebCheckerTests(unittest.TestCase):
         self.assertEqual(info.headers[:2], ("CHCODE", "CHCode [2]"))
         self.assertEqual(info.header_row, 1)
         self.assertEqual(inspect_upload(database_upload(), "Other").column, "")
+
+    def test_manual_excel_preview_reads_only_referenced_shared_strings(self):
+        from openpyxl.cell.text import Text
+
+        upload = shared_string_upload()
+        with patch("web_checker._write_upload", side_effect=AssertionError("Preview wrote the upload to disk")), \
+                patch.object(Text, "from_tree", wraps=Text.from_tree) as decode:
+            self.assertEqual(upload_sheets(upload), ("Sheet",))
+            self.assertEqual(decode.call_count, 0)
+            info = inspect_upload(upload, "Sheet", header_row=1)
+            self.assertEqual(decode.call_count, 2)
+        self.assertEqual(info.headers, ("Reference", "Unnamed column B", "Customer"))
+
+    def test_manual_csv_preview_supports_encoded_headers_after_a_preamble(self):
+        upload = Upload("campaign.csv", 'Export\r\n"Référence";"Nom"\r\n001;"Peña"\r\n'.encode("cp1252"))
+        with patch("web_checker._write_upload", side_effect=AssertionError("Preview wrote the upload to disk")):
+            self.assertEqual(upload_sheets(upload), ("CSV",))
+            info = inspect_upload(upload, "CSV", header_row=2)
+        self.assertEqual(info.headers, ("Référence", "Nom"))
 
     def test_datagrid_email_blast_inspection_and_download_preserve_key_and_filename(self):
         upload = datagrid_upload()

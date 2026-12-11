@@ -192,6 +192,21 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertNotIn("check_run", self.app.session_state)
         self.assertEqual(self.check_files().results[0].records[0][:2], (3, "NOT FOUND"))
 
+    def test_manual_reuses_previews_when_adding_a_file(self):
+        from web_checker import inspect_upload
+
+        self.databases = [BrowserFile(csv_upload("master.csv", [["Reference"], ["001"]]))]
+        with patch("web_checker.inspect_upload", wraps=inspect_upload) as preview:
+            self.app.run().radio(key="check_mode").set_value("Manual").run()
+            self.assertFalse(self.app.exception)
+            self.assertEqual(preview.call_count, 2)
+
+            self.files.append(BrowserFile(csv_upload("second.csv", [["Reference"], ["001"]])))
+            preview.reset_mock()
+            self.app.run()
+            self.assertFalse(self.app.exception)
+            self.assertEqual([call.args[0].name for call in preview.call_args_list], ["second.csv"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -649,12 +649,20 @@ class StreamlitAppTests(unittest.TestCase):
     def test_unsupported_header_is_not_treated_as_headerless(self):
         self.files.append(BrowserFile(csv_upload("unsupported.csv", [
             ["email", "accountnumber", "customer_name"],
+            ["alice@example.test", "00999", "Alice Smith"],
+        ])))
+        self.files.append(BrowserFile(csv_upload("account-overlap.csv", [
+            ["email", "accountnumber", "customer_name"],
             ["alice@example.test", "00123", "Alice Smith"],
+            ["unknown@example.test", "00999", "Unknown Customer"],
         ])))
         self.run_check()
-        result = self.app.session_state["check_run"].results[1]
-        self.assertTrue(result.error)
+        results = self.app.session_state["check_run"].results
+        self.assertTrue(results[1].error)
         self.assertNotEqual(self.detection_rows().iloc[1]["Status"], "Ready")
+        self.assertEqual(results[2].error, "")
+        self.assertTrue(results[2].source.has_headers)
+        self.assertEqual([record[:2] for record in results[2].records], [(2, "MATCHED"), (3, "NOT FOUND")])
 
     def test_chcode_alias_headers_work_without_stage_or_full_blast_layout(self):
         headers = ["CHCODE", "primary_key", " INDEXONE_UID "]

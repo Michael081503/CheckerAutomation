@@ -341,7 +341,7 @@ class AutoDetectionTests(unittest.TestCase):
 
     def test_malformed_or_unsupported_named_headers_cannot_bypass_validation_as_raw_data(self):
         cases = [
-            [["Name", "Email", "Account ID"], ["Alice Smith", "alice@example.test", "00123"]],
+            [["Name", "Email", "Campaign note"], ["Alice Smith", "alice@example.test", "00123"]],
             [["CHCODE", "", "FLOW_STAGE"], ["00123", "Alice Smith", "MAIL"]],
         ]
         cases += [[["Campaign export"], [], *rows] for rows in cases]

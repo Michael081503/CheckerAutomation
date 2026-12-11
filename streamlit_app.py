@@ -19,13 +19,13 @@ _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast"
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
-    import auto_match as _auto_match
-    importlib.reload(_auto_match)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 27:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 29:
     importlib.invalidate_caches()
+    import auto_match as _auto_match
+    importlib.reload(_auto_match)
     importlib.reload(_web_checker)
 
 from checker import Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column

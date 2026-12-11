@@ -20,7 +20,7 @@ from checker import (
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 27
+AUTO_DETECTION_VERSION = 29
 
 
 @dataclass(frozen=True)

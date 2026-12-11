@@ -262,6 +262,35 @@ class InferredMatchingTests(unittest.TestCase):
         self.assertEqual([result.count("NOT FOUND") for result in run.results], [2, 0])
         self.assertEqual([result.count("MATCHED") for result in run.results], [0, 1])
 
+    def test_one_shared_identifier_checks_all_blast_rows_in_csv_and_excel(self):
+        database = xlsx_upload("master.xlsx", [["CHCODE", "Name"], ["001", "Alice"], ["002", "Bob"]])
+        rows = [
+            ["External ID", "Name"], ["090", "Unknown"], ["001", "Alice"],
+            ["001", "Bob"], ["", "Blank"], ["001", "Alice"], ["001", "Alice"], ["001", "Alice"],
+        ]
+        expected = ["NOT FOUND", "MATCHED", "DIFFERENT", "BLANK KEY", "MATCHED", "MATCHED", "MATCHED"]
+        for make_upload, extension in ((csv_upload, "csv"), (xlsx_upload, "xlsx")):
+            with self.subTest(extension=extension):
+                blast = make_upload(f"blast.{extension}", rows)
+                run = run_prepared_check(prepare_uploaded_check(database, [blast]))
+                result = run.results[0]
+                self.assertEqual(result.error, "")
+                self.assertEqual((result.source.column, result.database_match_column), ("External ID", "CHCODE"))
+                self.assertEqual([record[1] for record in result.records], expected)
+                book = load_workbook(io.BytesIO(run.report), read_only=True, data_only=True)
+                try:
+                    self.assertEqual([row[1] for row in list(book["File 001"].values)[1:]], expected)
+                finally:
+                    book.close()
+
+    def test_single_hit_in_conflicting_identifier_columns_is_ambiguous(self):
+        database = xlsx_upload("master.xlsx", [
+            ["Customer ID", "Account ID"], ["001", "002"], ["002", "001"],
+        ])
+        blast = csv_upload("blast.csv", [["External ID"], ["001"], ["090"]])
+        result = run_prepared_check(prepare_uploaded_check(database, [blast])).results[0]
+        self.assertIn("Ambiguous identifier matches", result.error)
+
     def test_conflicting_partial_lookups_are_flagged_and_other_blasts_continue(self):
         database = xlsx_upload("master.xlsx", [
             ["Customer ID", "Account ID"], ["001", "002"], ["002", "003"], ["003", "001"],

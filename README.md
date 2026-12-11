@@ -232,7 +232,7 @@ Run the same automatic checks from this folder:
 
 ## New file and database layouts
 
-The browser app and command-line `--auto` mode can inspect unfamiliar Excel and CSV layouts. The database needs a debtor, customer, or account identifier with unique populated values. The checker considers compatible identifier headers and matching values, then checks candidate fields against those same identified database records. Names alone, staff assignments, repeated campaign values, and blank/blank pairs cannot establish customer identity.
+The browser app and command-line `--auto` mode can inspect unfamiliar Excel and CSV layouts. The database needs a debtor, customer, or account identifier with unique populated values. Even one shared identifier can establish an unambiguous lookup when both columns have identifier headers. The checker compares mapped fields on the identified database record and reports every blast row, including unknown and blank identifiers. Names alone, staff assignments, and blank values cannot establish customer identity.
 
 Review the detected lookup, proposed fields, and evidence before selecting **Check files**. Known profile mappings remain fixed so changed values still produce differences. For unfamiliar layouts, fields without enough header or same-record evidence stay **NOT CHECKED**. Unknown or ambiguous layouts receive an error requiring attention; they are not reported as passing. The selected lookup applies to the whole file, including unknown and blank identifiers. Future exports with the established PARKED/LEGACY layout are recognized from their columns rather than their filenames.
 

@@ -175,6 +175,7 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
     db_keys = database_key_candidates(database)
     candidates = []
     partial_candidates = []
+    sparse_candidates = []
     options = Options()
     assignment = is_assignment_template(target.headers)
     assignment_fields = {"fullname": "Name", "lastname": "Account No.", "phone": "Email"}
@@ -197,29 +198,29 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
                            and unnamed == [file_column]))
             if assignment and token(file_column) in {"chcode", "firstname"}:
                 continue
-            if not populated and not related:
-                continue
-            # Repeated staff/level codes and sequence counters must not identify customers.
-            if not related and len(distinct) / len(populated) < 0.5:
-                continue
             hits = distinct & lookup.keys()
-            if not related and len(hits) < 3:
+            if not related and not hits:
                 continue
-            partial = not related and len(hits) / len(distinct) < 0.8
+            sparse = not related and (len(hits) < 3 or len(distinct) * 2 < len(populated))
+            partial = not related and (sparse or len(hits) / len(distinct) < 0.8)
             if partial and not _identifier(file_column):
                 continue
             aligned = {number: lookup[value] for number, value in values if value in lookup}
             candidate = _Key(file_column, database_column, aligned, len(aligned), len(populated), related)
-            if partial:
+            if sparse:
+                sparse_candidates.append((len(hits), candidate))
+            elif partial:
                 partial_candidates.append(candidate)
             else:
                 candidates.append(candidate)
-    # Established or high-overlap lookups take precedence. When the blast key
-    # has an identifier header, distinct hits can establish it despite many
-    # unknown values. The comparison still reports every source row.
-    using_partial = not candidates and bool(partial_candidates)
+    # Established lookups and stronger overlap take precedence. A single hit
+    # on an identifier column can support a check when the evidence is clear.
+    using_partial = not candidates
     if using_partial:
         candidates = partial_candidates
+        if not candidates and sparse_candidates:
+            best_score = max(score for score, _ in sparse_candidates)
+            candidates = [candidate for score, candidate in sparse_candidates if score == best_score]
     if not candidates:
         raise ValueError("No reliable identifier match was found. Use a database with matching debtor, customer, or account IDs; names, staff codes, and repeated values cannot establish identity.")
     candidates.sort(key=lambda candidate: (

@@ -17,13 +17,15 @@ from typing import Callable, Iterable
 from openpyxl import Workbook, load_workbook
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 21
+COMPARISON_VERSION = 22
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
 CUSTOMER_NAME_ALIASES = {"name", "fullname", "chname", "chnameformat", "firstname",
                          "middlename", "lastname", "surname", "givenname", "customername",
                          "customerfullname", "debtorname", "borrowername", "accountname", "casecustomername", "custname"}
+MAYA_DATABASE_HEADERS = {"placement", "account number", "endo stat", "outsourced_case_id", "account_number",
+                         "name", "last_name", "email_address", "product_name"}
 HSBC_LAST_NAME_TITLE = re.compile(r"^(?:mr\.[ \t]*/[ \t]*ms\.|mr\.|ms\.)[ \t]+(?=\S)", re.IGNORECASE)
 
 
@@ -202,6 +204,20 @@ def is_cimb_email_blast(headers: Iterable) -> bool:
     return {"email", "name", "primary_key", "product"}.issubset(_header_names(headers))
 
 
+def is_maya_database(headers: Iterable) -> bool:
+    return MAYA_DATABASE_HEADERS.issubset(_header_names(headers))
+
+
+def is_maya_email_pair(file_headers: Iterable, database_headers: Iterable) -> bool:
+    return (is_maya_database(database_headers)
+            and {"primary_key", "email", "name"}.issubset(_header_names(file_headers)))
+
+
+def _is_maya_campaign_name(mapping: ColumnMapping) -> bool:
+    return (mapping.comparison == "Text" and mapping.file_column.casefold() == "name"
+            and mapping.database_column.casefold() == "name")
+
+
 def is_bpi_xdays_database(headers: Iterable) -> bool:
     return {"account number", "customer name", "email address", "past due amount",
             "next due date", "days past due", "due date", "classification"}.issubset(_header_names(headers))
@@ -257,6 +273,10 @@ def match_column(headers: Iterable[str], database_headers: Iterable[str] | None 
         return next(header for header in headers if header.strip().casefold() == "loan account no.")
     if database_headers is not None and is_cimb_database(database_headers) and is_cimb_email_blast(headers):
         return next(header for header in headers if header.strip().casefold() == "primary_key")
+    if is_maya_database(headers):
+        return find_header(headers, "ACCOUNT NUMBER")
+    if database_headers is not None and is_maya_email_pair(headers, database_headers):
+        return find_header(headers, "primary_key")
     if is_bpi_xdays_database(headers):
         return next(header for header in headers if header.strip().casefold() == "account number")
     if database_headers is not None and is_bpi_xdays_email_pair(headers, database_headers):
@@ -395,6 +415,7 @@ def is_filename_identified_pair(file_headers: Iterable[str], database_headers: I
             or is_datagrid_pl_viber_pair(file_headers, database_headers, file_key, database_key)
             or is_salad_endo_pair(file_headers, database_headers, file_key, database_key)
             or is_hsbc_mobile_pair(file_headers, database_headers, file_key, database_key)
+            or is_maya_email_pair(file_headers, database_headers)
             or is_bpi_xdays_email_pair(file_headers, database_headers)
             or (is_cimb_database(database_headers) and is_cimb_email_blast(file_headers)))
 
@@ -406,7 +427,7 @@ def _has_supported_header(values: Iterable) -> bool:
         names & {"flow_stage", "name", "email", "chname", "accountnumber"})
     return (_has_chcode(values) or bool(phone_column(names)) or is_datagrid_database(values)
             or is_datagrid_email_blast(values) or is_salad_endo_database(values) or is_salad_ml_database(values)
-            or is_cimb_database(values) or is_bpi_xdays_database(values)
+            or is_cimb_database(values) or is_maya_database(values) or is_bpi_xdays_database(values)
             or {"email", "chname", "accountnumber"}.issubset(names) or identifier_layout)
 
 
@@ -451,7 +472,7 @@ def _is_datagrid_total(headers: list[str], records: list[tuple[int, tuple]]) -> 
 
 def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
            headers_only: bool = False, allow_unnamed_headers: bool = False,
-           allow_single_column: bool = False) -> Table:
+           allow_single_column: bool = False, selected_headers: set[str] | None = None) -> Table:
     iterator = iter(rows)
     first = next(iterator, None)
     if first is None:
@@ -524,12 +545,20 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
     records = []
     if headers_only:
         return Table(path, sheet, headers, records, header_row=header_row)
+    positions = [index for index, header in enumerate(headers)
+                 if selected_headers is not None and header.casefold() in selected_headers]
     for number, values in enumerate(iterator, header_row + 1):
         values = tuple(values)
         if any(value is not None and str(value).strip() for value in values):
             if any(value is not None and str(value).strip() for value in values[len(headers):]):
                 raise ValueError(f"{path.name}: row {number} contains data under an unnamed column.")
-            records.append((number, values[:len(headers)] + (None,) * max(0, len(headers) - len(values))))
+            if selected_headers is None:
+                row = values[:len(headers)] + (None,) * max(0, len(headers) - len(values))
+            else:
+                row = tuple(values[index] if index < len(values) else None for index in positions)
+            records.append((number, row))
+    if selected_headers is not None:
+        headers = [headers[index] for index in positions]
     if _is_datagrid_total(headers, records):
         records.pop()
     return Table(path, sheet, headers, records, header_row=header_row)
@@ -568,7 +597,7 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
                             quotechar='"', doublequote=True)
         return _table(path, "CSV", reader, has_headers=has_headers, headers_only=headers_only,
                       allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
-    with closing(load_workbook(path, read_only=True, data_only=True)) as book:
+    with path.open("rb") as source, closing(load_workbook(source, read_only=True, data_only=True)) as book:
         return _read_excel_table(book, path, sheet, has_headers=has_headers, headers_only=headers_only,
                                  allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
 
@@ -591,7 +620,7 @@ def open_table_reader(path: Path):
     if path.suffix.lower() == ".csv":
         yield ["CSV"], partial(read_table, path)
     else:
-        with closing(load_workbook(path, read_only=True, data_only=True)) as book:
+        with path.open("rb") as source, closing(load_workbook(source, read_only=True, data_only=True)) as book:
             yield book.sheetnames, partial(_read_excel_table, book, path)
 
 
@@ -615,6 +644,10 @@ def suggest_mappings(file_headers: list[str], database_headers: list[str],
                      file_key: str, database_key: str) -> list[ColumnMapping]:
     """Direct header matches and explicit HSBC export aliases; never infer by position."""
     database_names = {name.casefold(): name for name in database_headers}
+    if is_maya_email_pair(file_headers, database_headers):
+        fields = {"name": database_names["name"], "email": database_names["email_address"]}
+        return [ColumnMapping(name, database_key if name == file_key else fields[name.casefold()])
+                for name in file_headers if name == file_key or name.casefold() in fields]
     if is_cimb_database(database_headers) and is_cimb_email_blast(file_headers):
         fields = {"primary_key": ("LOAN ACCOUNT NO.", "Text"), "email": ("EMAIL ADDRESS", "Text"),
                   "name": ("CUST_NAME", "Text"), "product": ("PLACEMENT", "Product")}
@@ -918,6 +951,22 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     name_positions = {index for index, (_, _, item) in enumerate(positions)
                       if item.comparison == "Text" and item.file_column in customer_name_fields
                       and item.file_column != source.column}
+    maya_name_mapping = None
+    if is_maya_email_pair(target.headers, table.headers):
+        maya_name_mapping = next((item for item in mappings if _is_maya_campaign_name(item)), None)
+        if maya_name_mapping is not None:
+            maya_surname_position = table.headers.index(find_header(table.headers, "LAST_NAME"))
+
+    def database_value(row, position, mapping):
+        value = row[position]
+        if mapping is not maya_name_mapping:
+            return value
+        name = str(value or "").strip()
+        surname = str(row[maya_surname_position] or "").strip()
+        if name and surname:
+            return f"{name[0]} {surname}"
+        return None
+
     # An uploaded row is validated independently; database rows may be reused by
     # repeated uploaded CHCODEs and by separate campaign files.
     key_position = target.headers.index(source.column)
@@ -949,7 +998,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                 if cancelled():
                     raise Cancelled()
                 expected = database_rows[number]
-                database_signature = tuple(compare_value(expected[db_pos], item.comparison, options,
+                database_signature = tuple(compare_value(database_value(expected, db_pos, item), item.comparison, options,
                                                           customer_name=item.file_column in customer_name_fields,
                                                           ignore_name_title=item.file_column in last_name_fields)
                                            for _, db_pos, item in positions)
@@ -1001,7 +1050,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
         if status == "DIFFERENT" or partial_match:
             expected = database_rows[matched]
             for file_pos, db_pos, item in positions:
-                actual, wanted = values[file_pos], expected[db_pos]
+                actual, wanted = values[file_pos], database_value(expected, db_pos, item)
                 name_field = item.file_column in customer_name_fields
                 actual_text = compare_value(actual, item.comparison, options, customer_name=name_field,
                                             ignore_name_title=item.file_column in last_name_fields)
@@ -1415,6 +1464,9 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                         elif header.casefold() == "product":
                             rule = "PERSONAL LOAN = PLOAN CO / PLOAN PCO; LAZPAY = LAZPAY CO / LAZPAY PCO; other values require text equality"
                         rule += f"; all {len(result.mappings)} checked fields must match the same database record"
+                    if (_is_maya_campaign_name(item)
+                            and is_maya_email_pair(result.headers, result.database_headers)):
+                        rule = "Checks the first initial from NAME and the full LAST_NAME on the same account using the case and space options"
                     if (item.comparison == "Text" and item.file_column != result.source.column
                             and re.sub(r"[^a-z0-9]", "", item.database_column.casefold()) == "lastname"
                             and is_hsbc_mobile_pair(result.headers, result.database_headers,

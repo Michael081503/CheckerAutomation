@@ -87,6 +87,37 @@ class AutoDetectionTests(unittest.TestCase):
         self.assertIn("account classification", result.unchecked_reasons["classification"])
         self.assertEqual(result.differences, [(3, 2, "ob_format \u2192 PAST DUE AMOUNT", "2,500.00", 1234.5)])
 
+    def test_maya_uses_active_account_number_and_checks_name_and_email_on_the_same_record(self):
+        headers = ["PLACEMENT", "ACCOUNT NUMBER", "ENDO STAT", "CHCODE", "NAME", "LAST_NAME", "EMAIL_ADDRESS",
+                   "OUTSOURCED_CASE_ID", "ACCOUNT_NUMBER", "PRODUCT_NAME", "OTHER NOTES"]
+        database = workbook_upload("endorsement.xlsx", [
+            ("POUT", [headers, ["Export", 333, "Pulled out", None, "Example Three", "Three", "three@example.test",
+                                "case3", "alternate3", "Loan", "Archive note"]]),
+            ("ACTIVE", [headers, ["Export", 111, "Active", None, "Example Middle De One", "De One", "one@example.test",
+                                  "case1", "alternate1", "Loan", "First note"],
+                                 ["Export", 222, "Active", None, "Example Two", "Two", "two@example.test",
+                                  "case2", "alternate2", "Loan", "Second note"]]),
+        ])
+        campaign = csv_upload("batch.csv", [
+            ["email", "cc", "bcc", "name", "primary_key", "indexone_uid"],
+            [" ONE@example.test ", "", "", "E De One", "111", ""],
+            ["two@example.test", "", "", "E De One", "111", ""],
+            ["one@example.test", "", "", "B De One", "111", ""],
+            ["one@example.test", "", "", "E One", "111", ""],
+            ["three@example.test", "", "", "E Three", "333", ""],
+            ["one@example.test", "", "", "E De One", "", ""],
+        ])
+        prepared = prepare_uploaded_check(database, [campaign], retain_database=True)
+        self.assert_prepared(prepared)
+        self.assertEqual((prepared.database.sheet, prepared.database.column), ("ACTIVE", "ACCOUNT NUMBER"))
+        self.assertNotIn("OTHER NOTES", prepared.database_table.headers)
+        result = run_prepared_check(prepared).results[0]
+        self.assertEqual(result.mappings, [ColumnMapping("email", "EMAIL_ADDRESS"), ColumnMapping("name", "NAME"),
+                                           ColumnMapping("primary_key", "ACCOUNT NUMBER")])
+        self.assertEqual(result.ignored_columns, ["cc", "bcc", "indexone_uid"])
+        self.assertEqual([row[1] for row in result.records],
+                         ["MATCHED", "DIFFERENT", "DIFFERENT", "DIFFERENT", "NOT FOUND", "BLANK KEY"])
+
     def test_general_upload_infers_different_headers_and_matches_one_cell_on_the_same_account(self):
         accounts = [[f"{n:03}", f"Customer {n}", n * 100] for n in range(1, 15)]
         accounts.append(["015", "", None])

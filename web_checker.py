@@ -18,11 +18,12 @@ from typing import Callable
 
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
+    MAYA_DATABASE_HEADERS, is_maya_database, is_maya_email_pair,
     find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, read_table, sheet_names, suggest_mappings,
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 33
+AUTO_DETECTION_VERSION = 34
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,9 @@ def _key_column(table: Table, database_keys: set[str], database_headers=()) -> t
             "CIMB layout detected; primary_key matches LOAN ACCOUNT NO.; email, name and PRODUCT "
             "are checked against EMAIL ADDRESS, CUST_NAME and PLACEMENT on the same account. "
             "cc, bcc and indexone_uid remain NOT CHECKED")
+    if is_maya_email_pair(table.headers, database_headers):
+        return match_column(table.headers, database_headers), (
+            "MAYA endorsement detected. primary_key matches ACCOUNT NUMBER. First initial, surname and email must match the same account.")
     if is_bpi_xdays_email_pair(table.headers, database_headers):
         return match_column(table.headers, database_headers), "BPI PL XDAYS layout detected. lan matches ACCOUNT NUMBER. Email, name and past-due amounts are checked on the same account."
     if is_salad_endo_pair(table.headers, database_headers):
@@ -310,14 +314,28 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                         active_headers = read_database(active_sheet, headers_only=True).headers
                     except ValueError:
                         active_headers = []
-                    if is_cimb_database(active_headers):
-                        # In Automatic mode, CIMB uses ACTIVE for campaign checks.
+                    if is_cimb_database(active_headers) or is_maya_database(active_headers):
+                        # These masterfiles use ACTIVE for campaign checks in Automatic mode.
                         selected_sheets = (active_sheet,)
             candidates = []
             database_errors = []
+            selected_headers = None
+            if (len(selected_sheets) == 1 and files and Path(database.name).suffix.lower() in {".xlsx", ".xlsm"}
+                    and all(Path(upload.name).suffix.lower() == ".csv" for upload in files)):
+                try:
+                    headers = read_database(selected_sheets[0], headers_only=True).headers
+                    if is_maya_database(headers):
+                        file_headers = [read_table(_write_upload(root / "files" / str(index), upload),
+                                                   headers_only=True).headers for index, upload in enumerate(files)]
+                        if all(is_maya_email_pair(fields, headers) and not phone_column(fields) for fields in file_headers):
+                            selected_headers = MAYA_DATABASE_HEADERS
+                except ValueError:
+                    # Normal detection below will report malformed uploads.
+                    pass
             for sheet in selected_sheets:
                 try:
-                    table = read_database(sheet)
+                    table = (read_database(sheet, selected_headers=selected_headers) if selected_headers is not None
+                             else read_database(sheet))
                     column = match_column(table.headers)
                     inferred_database = not bool(column)
                     if not column:
@@ -346,6 +364,10 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                                        database_column, table.header_row)
             database_source = UploadedSource(database, table.sheet, database_column)
             readers.close()
+            del read_database
+        except MemoryError:
+            return PreparedCheck(None, None, database_error="The database could not be read with the available memory.",
+                                 database_sheets=database_sheets)
         except Exception as error:
             return PreparedCheck(None, None, database_error=str(error), database_sheets=database_sheets)
 

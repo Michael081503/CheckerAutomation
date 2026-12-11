@@ -217,6 +217,21 @@ class InferredMatchingTests(unittest.TestCase):
         self.assertEqual({mapping.file_column for mapping in result.mappings},
                          {"Client ID", "Customer Name", "Mobile"})
 
+    def test_generic_lookup_uses_supported_identifier_when_same_header_has_no_hits(self):
+        database = csv_upload("master.csv", [
+            ["Account Number", "Customer Name"],
+            *[[f"{number:04d}", f"Example Customer {number}"] for number in range(1, 5)],
+        ])
+        blast = csv_upload("blast.csv", [
+            ["Account Number", "External ID", "Customer Name"],
+            *[[f"X{number:03d}", f"{number:04d}", f"Example Customer {number}"]
+              for number in range(1, 6)],
+        ])
+        result = run_prepared_check(prepare_uploaded_check(database, [blast])).results[0]
+        self.assertFalse(result.error)
+        self.assertEqual((result.source.column, result.database_match_column), ("External ID", "Account Number"))
+        self.assertEqual([row[1] for row in result.records], ["MATCHED"] * 4 + ["NOT FOUND"])
+
     def test_partial_identifier_overlap_checks_every_row_and_reports_missing_values(self):
         database = xlsx_upload("master.xlsx", [
             ["CHCODE", "Name"], ["001", "Alice"], ["002", "Bob"], ["003", "Carol"],

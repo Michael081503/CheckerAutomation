@@ -242,7 +242,7 @@ Upload the app source to a GitHub repository, then select that repository in Str
 
 Upload your databases and campaign files through the app after deployment. The repository's `.gitignore` excludes Excel/CSV inputs, generated reports, uploads, and Streamlit secrets.
 
-Uploaded data is processed on the app server. Each browser session keeps its own inspection metadata, results, and downloadable report. The app does not use a shared data cache or save uploads to the repository. Temporary files are deleted after inspection or checking, including failures. **Start over** resets the current app session. Uploads and results do not survive a server restart.
+Uploaded data is processed on the app server. Each browser session keeps its own inspection metadata, results, and downloadable report. With one database, the browser reuses the parsed worksheet for the upcoming check and releases its rows when the check finishes. The app does not use a shared data cache or save uploads to the repository. Temporary files are deleted after inspection or checking, including failures. **Start over** resets the current app session. Uploads and results do not survive a server restart.
 
 ## Check your files
 

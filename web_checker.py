@@ -10,17 +10,19 @@ import hashlib
 import io
 import json
 import tempfile
-from dataclasses import asdict, dataclass, replace
+from contextlib import ExitStack
+from dataclasses import asdict, dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Callable
 
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
-    find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, phone_column, read_table, sheet_names, suggest_mappings,
+    find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, read_table, sheet_names, suggest_mappings,
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 
-AUTO_DETECTION_VERSION = 31
+AUTO_DETECTION_VERSION = 33
 
 
 @dataclass(frozen=True)
@@ -28,9 +30,26 @@ class Upload:
     name: str
     data: bytes
 
-    @property
+    @cached_property
     def fingerprint(self) -> str:
-        return hashlib.sha256(self.name.encode("utf-8") + b"\0" + self.data).hexdigest()
+        digest = hashlib.sha256(self.name.encode("utf-8") + b"\0")
+        digest.update(self.data)
+        return digest.hexdigest()
+
+    @cached_property
+    def password_required(self) -> bool:
+        if Path(self.name).suffix.lower() not in {".xlsx", ".xlsm"} or not self.data.startswith(
+                b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
+            return False
+        try:
+            from olefile import OleFileIO
+        except ImportError:
+            return True
+        try:
+            with OleFileIO(io.BytesIO(self.data)) as container:
+                return container.exists("EncryptionInfo") and container.exists("EncryptedPackage")
+        except (OSError, ValueError):
+            return False
 
 
 class WorkbookUnlockError(ValueError):
@@ -39,19 +58,7 @@ class WorkbookUnlockError(ValueError):
 
 def excel_password_required(upload: Upload) -> bool:
     """Office wraps encrypted .xlsx and .xlsm files in an OLE container."""
-    if Path(upload.name).suffix.lower() not in {".xlsx", ".xlsm"} or not upload.data.startswith(
-            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"):
-        return False
-    try:
-        from olefile import OleFileIO
-    except ImportError:
-        # The password form can explain how to enable the missing support.
-        return True
-    try:
-        with OleFileIO(io.BytesIO(upload.data)) as container:
-            return container.exists("EncryptionInfo") and container.exists("EncryptedPackage")
-    except (OSError, ValueError):
-        return False
+    return (upload if isinstance(upload, Upload) else Upload(upload.name, upload.data)).password_required
 
 
 def unlock_excel_upload(upload: Upload, password: str) -> Upload:
@@ -118,6 +125,7 @@ class PreparedCheck:
     files: tuple[PreparedUpload, ...] = ()
     database_error: str = ""
     database_sheets: tuple[str, ...] = ()
+    database_table: Table | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass
@@ -279,16 +287,17 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
 
 
 def prepare_uploaded_check(database: Upload, files: list[Upload], *,
-                           database_sheet: str | None = None) -> PreparedCheck:
-    """Detect upload layouts against one database without retaining row data."""
-    with tempfile.TemporaryDirectory(prefix="chcode_detect_") as folder:
+                           database_sheet: str | None = None, retain_database: bool = False) -> PreparedCheck:
+    """Detect layouts and optionally carry the parsed database into the upcoming check."""
+    with tempfile.TemporaryDirectory(prefix="chcode_detect_") as folder, ExitStack() as readers:
         root = Path(folder)
         database_sheets = ()
         try:
             if excel_password_required(database):
                 raise ValueError("Unlock this password-protected workbook to check it.")
             database_path = _write_upload(root / "database", database)
-            database_sheets = tuple(sheet_names(database_path))
+            names, read_database = readers.enter_context(open_table_reader(database_path))
+            database_sheets = tuple(names)
             selected_sheets = database_sheets
             if database_sheet is not None:
                 if database_sheet not in database_sheets:
@@ -298,7 +307,7 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                 active_sheet = next((sheet for sheet in database_sheets if sheet.strip().casefold() == "active"), "")
                 if active_sheet:
                     try:
-                        active_headers = read_table(database_path, active_sheet, headers_only=True).headers
+                        active_headers = read_database(active_sheet, headers_only=True).headers
                     except ValueError:
                         active_headers = []
                     if is_cimb_database(active_headers):
@@ -308,7 +317,7 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
             database_errors = []
             for sheet in selected_sheets:
                 try:
-                    table = read_table(database_path, sheet)
+                    table = read_database(sheet)
                     column = match_column(table.headers)
                     inferred_database = not bool(column)
                     if not column:
@@ -316,6 +325,8 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                         column = generic_keys[0] if generic_keys else ""
                     if column:
                         candidates.append((table, column, inferred_database))
+                        if len(candidates) > 1:
+                            break
                 except ValueError as error:
                     database_errors.append(str(error))
             if not candidates:
@@ -334,6 +345,7 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
             database_info = Inspection(database_sheets, table.sheet, tuple(table.headers),
                                        database_column, table.header_row)
             database_source = UploadedSource(database, table.sheet, database_column)
+            readers.close()
         except Exception as error:
             return PreparedCheck(None, None, database_error=str(error), database_sheets=database_sheets)
 
@@ -438,16 +450,17 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                 message = str(error)
                 source = UploadedSource(upload, "", "CHCODE", detection_error=message)
                 prepared.append(PreparedUpload(source, error=message))
-        return PreparedCheck(database_source, database_info, tuple(prepared), database_sheets=database_sheets)
+        return PreparedCheck(database_source, database_info, tuple(prepared), database_sheets=database_sheets,
+                             database_table=table if retain_database and prepared else None)
 
 
 def run_prepared_check(prepared: PreparedCheck,
                        progress: Callable[[int, int, FileResult], None] | None = None) -> CheckRun:
     if prepared.database is None:
         raise ValueError(prepared.database_error or "Upload a valid database first.")
-    return run_uploaded_check(prepared.database, [item.source for item in prepared.files],
-                              Options(mapped_fields=True, require_flow_stage=True,
-                                      allow_missing_flow_stage=True), progress)
+    return run_uploaded_checks([prepared.database], [[item.source for item in prepared.files]],
+                               Options(mapped_fields=True, require_flow_stage=True,
+                                       allow_missing_flow_stage=True), progress, database_tables=(prepared.database_table,))
 
 
 def run_prepared_checks(prepared: list[PreparedCheck],
@@ -464,7 +477,8 @@ def run_prepared_checks(prepared: list[PreparedCheck],
     return run_uploaded_checks([item.database for item in prepared],
                                [[item.source for item in check.files] for check in prepared],
                                Options(mapped_fields=True, require_flow_stage=True,
-                                       allow_missing_flow_stage=True), progress)
+                                       allow_missing_flow_stage=True), progress,
+                               database_tables=tuple(item.database_table for item in prepared))
 
 
 def configuration_signature(database: UploadedSource, files: list[UploadedSource], options: Options) -> str:
@@ -484,11 +498,16 @@ def run_uploaded_check(database: UploadedSource, files: list[UploadedSource], op
 
 
 def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[UploadedSource]], options: Options,
-                        progress: Callable[[int, int, FileResult], None] | None = None) -> CheckRun:
+                        progress: Callable[[int, int, FileResult], None] | None = None, *,
+                        database_tables: tuple[Table | None, ...] | None = None) -> CheckRun:
     if not databases or len(databases) != len(file_groups):
         raise ValueError("Provide a file group for each database.")
     if any(not files for files in file_groups):
         raise ValueError("Upload at least one file to check.")
+    if database_tables is None:
+        database_tables = (None,) * len(databases)
+    if len(database_tables) != len(databases):
+        raise ValueError("Provide one prepared table entry per database.")
     expected_files = [item.upload.fingerprint for item in file_groups[0]]
     if any([item.upload.fingerprint for item in files] != expected_files for files in file_groups):
         raise ValueError("Each database must check the same files in the same order.")
@@ -497,8 +516,10 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
         results = []
         displayed_databases = []
         total = sum(len(files) for files in file_groups)
-        for db_index, (database, files) in enumerate(zip(databases, file_groups)):
-            database_source = Source(_write_upload(root / "databases" / str(db_index), database.upload),
+        for db_index, (database, files, table) in enumerate(zip(databases, file_groups, database_tables)):
+            database_path = (Path(clean_filename(database.upload.name)) if table is not None else
+                             _write_upload(root / "databases" / str(db_index), database.upload))
+            database_source = Source(database_path,
                                      database.sheet, database.column, has_headers=database.has_headers,
                                      allow_unnamed_headers=database.allow_unnamed_headers)
             sources = [Source(_write_upload(root / "files" / str(db_index) / str(index), source.upload),
@@ -512,7 +533,7 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
                 if progress:
                     progress(offset + index, total, result)
 
-            batch = check_files(database_source, sources, options, update)
+            batch = check_files(database_source, sources, options, update, database_table=table)
             displayed_database = replace(database_source, path=Path(clean_filename(database.upload.name)))
             displayed_databases.append(displayed_database)
             for result, source in zip(batch, files):

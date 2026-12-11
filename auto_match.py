@@ -213,6 +213,13 @@ def infer_layout(target: Table, database: Table) -> InferredLayout:
                 partial_candidates.append(candidate)
             else:
                 candidates.append(candidate)
+    if not assignment:
+        same_identifier = [candidate for candidate in candidates if candidate.related]
+        if same_identifier and not any(candidate.hits for candidate in same_identifier):
+            # A different identifier needs strong overlap to override an alias with no hits.
+            supported = [candidate for candidate in candidates
+                         if candidate.hits and _identifier(candidate.file_column)]
+            candidates = supported or candidates
     # Established lookups and stronger overlap take precedence. A single hit
     # on an identifier column can support a check when the evidence is clear.
     using_partial = not candidates
@@ -280,6 +287,10 @@ def _infer_fields(target: Table, database: Table, aligned: dict[int, tuple[int, 
     mappings = []
     evidence = []
     warnings = []
+    aligned_rows = [(row, aligned[number][1]) for number, row in target.rows if number in aligned]
+    total = len(aligned)
+    minimum_matches = (4 * total + 4) // 5
+    name_columns = [is_customer_name_column(header) for header in database.headers]
     for file_pos, file_column in enumerate(target.headers):
         if file_column in excluded or token(file_column) == "flowstage":
             continue
@@ -292,28 +303,36 @@ def _infer_fields(target: Table, database: Table, aligned: dict[int, tuple[int, 
         # A stronger same-record value match can reveal misleading source headers.
         comparison = "Phone" if phone_column([file_column]) else "Text"
         scored = []
-        for db_pos, database_column in enumerate(database.headers):
-            samples = []
-            for number, row in target.rows:
-                if number not in aligned:
-                    continue
-                expected = aligned[number][1][db_pos]
-                actual = row[file_pos]
-                # Blank/blank pairs never support an inferred mapping.
-                if not normalize(actual, options) or not normalize(expected, options):
-                    continue
-                actual_value = compare_value(actual, comparison, options,
-                                             customer_name=is_customer_name_column(database_column))
-                expected_value = compare_value(expected, comparison, options,
-                                               customer_name=is_customer_name_column(database_column))
-                samples.append((actual_value, expected_value))
-            matches = sum(left == right for left, right in samples)
-            diversity = len({left for left, right in samples if left == right})
-            # Include blank/missing values in the denominator, so a sparse
-            # accidental intersection cannot look like perfect evidence.
-            total = len(aligned)
-            if total and diversity >= 3 and matches / total >= 0.8:
-                scored.append((matches / total, database_column, matches, total))
+        if not established and total >= 3:
+            populated = [(row[file_pos], expected) for row, expected in aligned_rows
+                         if normalize(row[file_pos], options)]
+            # Use the full aligned row count so blanks cannot inflate the score.
+            allowed_misses = len(populated) - minimum_matches
+            if allowed_misses >= 0:
+                source_values = {}
+                for db_pos, database_column in enumerate(database.headers):
+                    customer_name = name_columns[db_pos]
+                    if customer_name not in source_values:
+                        source_values[customer_name] = [compare_value(value, comparison, options,
+                                                                      customer_name=customer_name)
+                                                        for value, _ in populated]
+                    matches = misses = 0
+                    distinct = set()
+                    for actual, (_, expected_row) in zip(source_values[customer_name], populated):
+                        expected = expected_row[db_pos]
+                        expected_text = normalize(expected, options)
+                        if expected_text:
+                            compared = (compare_value(expected, comparison, options, customer_name=customer_name)
+                                        if comparison != "Text" or customer_name else expected_text)
+                            if actual == compared:
+                                matches += 1
+                                distinct.add(actual)
+                                continue
+                        misses += 1
+                        if misses > allowed_misses:
+                            break
+                    if matches >= minimum_matches and len(distinct) >= 3:
+                        scored.append((matches / total, database_column, matches, total))
         scored.sort(key=lambda item: (-item[0], item[1] != semantic,
                                       {"accountno": 0, "name": 1, "email": 2}.get(token(item[1]), 3),
                                       database.headers.index(item[1])))

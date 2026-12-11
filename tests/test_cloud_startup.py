@@ -124,6 +124,10 @@ class CloudStartupTests(unittest.TestCase):
                 checker.COMPARISON_VERSION = 19
                 web_checker.AUTO_DETECTION_VERSION = 30
                 del auto_match.infer_additional_fields
+            if sys.argv[1] == "previous-value-matching":
+                checker.COMPARISON_VERSION = 20
+                web_checker.AUTO_DETECTION_VERSION = 31
+                del checker.open_table_reader
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -135,8 +139,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 31
-                assert checker.COMPARISON_VERSION == 20
+                assert web_checker.AUTO_DETECTION_VERSION == 33
+                assert checker.COMPARISON_VERSION == 21
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
@@ -156,7 +160,7 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-blank-database-keys", "previous-cimb", "previous-cimb-email",
                             "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
                             "previous-worksheet-selection", "previous-sparse-matching",
-                            "previous-bpi-mapping", "previous-row-matching")
+                            "previous-bpi-mapping", "previous-row-matching", "previous-value-matching")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

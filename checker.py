@@ -5,9 +5,11 @@ from __future__ import annotations
 import csv
 import re
 from collections import defaultdict, deque
+from contextlib import closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from itertools import chain
 from pathlib import Path
 from typing import Callable, Iterable
@@ -15,7 +17,7 @@ from typing import Callable, Iterable
 from openpyxl import Workbook, load_workbook
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 20
+COMPARISON_VERSION = 21
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -566,21 +568,31 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
                             quotechar='"', doublequote=True)
         return _table(path, "CSV", reader, has_headers=has_headers, headers_only=headers_only,
                       allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
-    book = load_workbook(path, read_only=True, data_only=True)
-    try:
-        selected = sheet or book.sheetnames[0]
-        if selected not in book.sheetnames:
-            raise ValueError(f"Sheet '{selected}' no longer exists in {path.name}.")
-        worksheet = book[selected]
-        # Some DataGrid exports claim a range such as A1:C1 even when the
-        # worksheet XML contains all account columns and thousands of rows.
-        # Read the actual cells so stale dimensions cannot truncate validation.
-        worksheet.reset_dimensions()
-        reader = worksheet.iter_rows(values_only=True)
-        return _table(path, selected, reader, has_headers=has_headers, headers_only=headers_only,
-                      allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
-    finally:
-        book.close()
+    with closing(load_workbook(path, read_only=True, data_only=True)) as book:
+        return _read_excel_table(book, path, sheet, has_headers=has_headers, headers_only=headers_only,
+                                 allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
+
+
+def _read_excel_table(book, path: Path, sheet: str | None, **options) -> Table:
+    selected = sheet or book.sheetnames[0]
+    if selected not in book.sheetnames:
+        raise ValueError(f"Sheet '{selected}' no longer exists in {path.name}.")
+    worksheet = book[selected]
+    # Read actual cells even when the dimensions in the export are stale.
+    worksheet.reset_dimensions()
+    with closing(worksheet.iter_rows(min_row=1, values_only=True)) as rows:
+        return _table(path, selected, rows, **options)
+
+
+@contextmanager
+def open_table_reader(path: Path):
+    """List and inspect sheets through one open archive and shared-string table."""
+    _validate(path)
+    if path.suffix.lower() == ".csv":
+        yield ["CSV"], partial(read_table, path)
+    else:
+        with closing(load_workbook(path, read_only=True, data_only=True)) as book:
+            yield book.sheetnames, partial(_read_excel_table, book, path)
 
 
 def normalize(value, options: Options) -> str:
@@ -794,7 +806,7 @@ def _identify_flow_stage(target: Table, result: FileResult) -> None:
 
 
 def _compare_mapped(table: Table, target: Table, database: Source, source: Source,
-                    result: FileResult, options: Options, lookup: dict,
+                    result: FileResult, options: Options, lookup: dict, database_rows: dict[int, tuple],
                     cancelled: Callable[[], bool]) -> None:
     result.comparison_mode = "Uploaded rows"
     if source.mappings is not None:
@@ -906,7 +918,6 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     name_positions = {index for index, (_, _, item) in enumerate(positions)
                       if item.comparison == "Text" and item.file_column in customer_name_fields
                       and item.file_column != source.column}
-    database_rows = dict(table.rows)
     # An uploaded row is validated independently; database rows may be reused by
     # repeated uploaded CHCODEs and by separate campaign files.
     key_position = target.headers.index(source.column)
@@ -927,22 +938,24 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
         result.validation_notes.append("A row matches when at least one populated mapped field agrees on the same account. Other differences are listed in the file details and Excel report.")
     database_signatures = {}
     exact = {}
-    for key, numbers in lookup.items():
-        if cancelled():
-            raise Cancelled()
-        for number in numbers:
-            values = database_rows[number]
-            signature = tuple(compare_value(values[db_pos], item.comparison, options,
-                                             customer_name=item.file_column in customer_name_fields,
-                                             ignore_name_title=item.file_column in last_name_fields)
-                              for _, db_pos, item in positions)
-            database_signatures[number] = signature
-            exact.setdefault((key, signature), number)
+    indexed_keys = set()
     for row_number, values in target.rows:
         if cancelled():
             raise Cancelled()
         key = compare_value(values[key_position], key_mapping.comparison, options,
                             customer_name=key_mapping.file_column in customer_name_fields)
+        if key in lookup and key not in indexed_keys:
+            for number in lookup[key]:
+                if cancelled():
+                    raise Cancelled()
+                expected = database_rows[number]
+                database_signature = tuple(compare_value(expected[db_pos], item.comparison, options,
+                                                          customer_name=item.file_column in customer_name_fields,
+                                                          ignore_name_title=item.file_column in last_name_fields)
+                                           for _, db_pos, item in positions)
+                database_signatures[number] = database_signature
+                exact.setdefault((key, database_signature), number)
+            indexed_keys.add(key)
         signature = tuple(compare_value(values[file_pos], item.comparison, options,
                                          customer_name=item.file_column in customer_name_fields,
                                          ignore_name_title=item.file_column in last_name_fields)
@@ -1009,11 +1022,12 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
 
 def check_files(database: Source, files: list[Source], options: Options,
                 progress: Callable[[int, int, FileResult], None] | None = None,
-                cancelled: Callable[[], bool] = lambda: False) -> list[FileResult]:
+                cancelled: Callable[[], bool] = lambda: False, *,
+                database_table: Table | None = None) -> list[FileResult]:
     if not database.has_headers:
         raise ValueError("The database must have a header row containing CHCODE or the supported DataGrid fields.")
-    table = read_table(database.path, database.sheet,
-                       allow_unnamed_headers=database.allow_unnamed_headers)
+    table = database_table if database_table is not None else read_table(
+        database.path, database.sheet, allow_unnamed_headers=database.allow_unnamed_headers)
     if database.column not in table.headers:
         raise ValueError(f"Database column '{database.column}' no longer exists.")
     comparison_headers = [name for name in table.headers if not (options.require_flow_stage and name.casefold() == "flow_stage")]
@@ -1039,6 +1053,7 @@ def check_files(database: Source, files: list[Source], options: Options,
     viber_lookups = {}
     pl_viber_lookup = None
     inferred_lookups = {}
+    skipped_by_lookup = {}
     for index, source in enumerate(files, 1):
         if cancelled():
             raise Cancelled()
@@ -1147,8 +1162,11 @@ def check_files(database: Source, files: list[Source], options: Options,
                 comparison_lookup = viber_lookups[database_phone]
             # Exclusions follow the actual lookup for this file. A row with a
             # blank Old I.C. may still be valid for a phone or Debtor ID lookup.
-            included_rows = {number for numbers in comparison_lookup.values() for number in numbers}
-            result.skipped_database_rows = [number for number, _ in table.rows if number not in included_rows]
+            lookup_id = id(comparison_lookup)
+            if lookup_id not in skipped_by_lookup:
+                included_rows = {number for numbers in comparison_lookup.values() for number in numbers}
+                skipped_by_lookup[lookup_id] = [number for number, _ in table.rows if number not in included_rows]
+            result.skipped_database_rows = skipped_by_lookup[lookup_id].copy()
             if (options.mapped_fields and options.allow_missing_flow_stage and source.has_headers
                     and not find_header(target.headers, "FLOW_STAGE") and phone_column(target.headers)
                     and not phone_column(table.headers)
@@ -1162,7 +1180,8 @@ def check_files(database: Source, files: list[Source], options: Options,
             if result.flow_stage_required:
                 _identify_flow_stage(target, result)
             if options.mapped_fields:
-                _compare_mapped(table, target, comparison_database, source, result, options, comparison_lookup, cancelled)
+                _compare_mapped(table, target, comparison_database, source, result, options, comparison_lookup,
+                                database_rows, cancelled)
                 results.append(result)
                 if progress:
                     progress(index, len(files), result)

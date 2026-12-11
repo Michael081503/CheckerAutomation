@@ -691,3 +691,19 @@ class StreamlitAppTests(unittest.TestCase):
             self.assertIs(self.app.session_state["preparation"], preparation)
             self.assertEqual(prepare.call_count, 1)
             self.assertFalse(self.app.exception)
+
+    def test_database_waits_for_files_and_releases_parsed_rows_after_checking(self):
+        import web_checker
+        files, self.files = self.files, []
+        with patch("web_checker.prepare_uploaded_check", wraps=web_checker.prepare_uploaded_check) as prepare:
+            self.app.run()
+            self.assertFalse(self.app.exception)
+            self.assertTrue(self.app.button(key="run_check").disabled)
+            prepare.assert_not_called()
+            self.files = files
+            self.app.run()
+            self.assertIsNotNone(self.app.session_state["preparation"][0].database_table)
+            self.app.button(key="run_check").click().run()
+            self.assertFalse(self.app.exception)
+            self.assertIsNone(self.app.session_state["preparation"][0].database_table)
+            self.assertEqual(prepare.call_count, 1)

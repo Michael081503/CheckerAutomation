@@ -47,7 +47,8 @@ def main():
 
         try:
             uploads = [Upload(path.name, path.read_bytes()) for path in arguments.files]
-            preparations = [prepare_uploaded_check(Upload(path.name, path.read_bytes()), uploads)
+            preparations = [prepare_uploaded_check(Upload(path.name, path.read_bytes()), uploads,
+                                                   retain_database=len(arguments.database) == 1)
                             for path in arguments.database]
             for path, prepared in zip(arguments.database, preparations):
                 if prepared.database_error:

@@ -8,7 +8,8 @@ from unittest.mock import patch
 from openpyxl import Workbook, load_workbook
 
 from checker import ColumnMapping, Options
-from web_checker import Upload, UploadedSource, clean_filename, configuration_signature, inspect_upload, run_uploaded_check
+from web_checker import (Upload, UploadedSource, clean_filename, configuration_signature, inspect_upload,
+                         prepare_uploaded_check, run_prepared_check, run_uploaded_check)
 
 
 def csv_upload(name, rows):
@@ -110,6 +111,18 @@ def hsbc_mobile_uploads(*, changed_phone=False, missing_key=False):
 class WebCheckerTests(unittest.TestCase):
     def database(self):
         return UploadedSource(database_upload(), "Accounts", "CHCODE")
+
+    def test_preparation_and_check_share_one_database_workbook_read(self):
+        database = xlsx_upload("reference.xlsx", [["CHCODE", "Name"], ["00123", "Alice Smith"]])
+        files = [csv_upload(f"batch {number}.csv", [["CHCODE", "Name"], ["00123", "Alice Smith"]])
+                 for number in range(2)]
+        with patch("checker.load_workbook", wraps=load_workbook) as open_workbook:
+            prepared = prepare_uploaded_check(database, files, retain_database=True)
+            self.assertFalse(prepared.database_error)
+            self.assertIsNotNone(prepared.database_table)
+            run = run_prepared_check(prepared)
+        self.assertEqual(open_workbook.call_count, 1)
+        self.assertEqual([result.count("MATCHED") for result in run.results], [1, 1])
 
     def test_workbook_upload_inspection_supports_sheets_and_duplicate_headers(self):
         info = inspect_upload(database_upload())

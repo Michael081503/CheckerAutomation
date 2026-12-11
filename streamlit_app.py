@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib
 from collections import Counter
+from dataclasses import replace
 from html import escape
 
 import streamlit as st
@@ -15,14 +16,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 20)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 21)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 31:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 33:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     importlib.reload(_auto_match)
@@ -41,6 +42,22 @@ def clear_session():
     epoch = st.session_state.get("upload_epoch", 0) + 1
     st.session_state.clear()
     st.session_state.upload_epoch = epoch
+
+
+def read_uploads(files, cache_key):
+    previous = st.session_state.get(cache_key, {})
+    current = {}
+    uploads = []
+    for file in files:
+        data = file.getvalue()
+        key = (file.name, id(data))
+        upload = previous.get(key)
+        if not isinstance(upload, Upload):
+            upload = Upload(file.name, data)
+        current[key] = upload
+        uploads.append(upload)
+    st.session_state[cache_key] = current
+    return uploads
 
 
 def text(value):
@@ -470,8 +487,8 @@ def main():
             database_files = []
         elif not isinstance(database_files, (list, tuple)):
             database_files = [database_files]
-        database_uploads = [Upload(file.name, file.getvalue()) for file in database_files]
-        file_uploads = [Upload(file.name, file.getvalue()) for file in uploaded_files]
+        database_uploads = read_uploads(database_files, "database_upload_bytes")
+        file_uploads = read_uploads(uploaded_files, "campaign_upload_bytes")
         database_count = len(database_uploads)
         uploads = prompt_for_workbook_passwords(database_uploads + file_uploads)
         database_uploads, file_uploads = uploads[:database_count], uploads[database_count:]
@@ -490,10 +507,11 @@ def main():
             st.session_state.input_signature = current_inputs
 
         preparations = []
-        if database_uploads:
+        if database_uploads and file_uploads:
             if "preparation" not in st.session_state:
                 with st.spinner("Detecting worksheets, headers, and lookup columns..."):
-                    st.session_state.preparation = [prepare_uploaded_check(database, file_uploads, database_sheet=sheet)
+                    st.session_state.preparation = [prepare_uploaded_check(database, file_uploads, database_sheet=sheet,
+                                                                           retain_database=len(database_uploads) == 1)
                                                     for database, sheet in zip(database_uploads, selected_sheets)]
             preparations = st.session_state.preparation
 
@@ -510,7 +528,7 @@ def main():
                 render_preparation(prepared, database_upload)
             if not database_uploads:
                 st.caption("Add a database and your files to get started. Excel and CSV are supported.")
-            elif preparations and not file_uploads:
+            elif database_uploads and not file_uploads:
                 st.caption("Add at least one file to check.")
 
         options = Options(ignore_case=True, trim_spaces=True, mapped_fields=True,
@@ -534,6 +552,8 @@ def main():
             except Exception as error:
                 st.error(f"Unable to complete the check: {error}")
             finally:
+                if any(check.database_table is not None for check in preparations):
+                    st.session_state.preparation = [replace(check, database_table=None) for check in preparations]
                 progress.empty()
     if st.session_state.get("check_run"):
         with st.container(key="result_divider"):

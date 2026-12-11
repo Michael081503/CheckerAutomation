@@ -250,6 +250,66 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
             self.assertFalse(self.app.exception)
             self.assertEqual([call.args[0].name for call in preview.call_args_list], ["second.csv"])
 
+    def test_switching_modes_reuses_detection_and_keeps_each_modes_choices(self):
+        from web_checker import prepare_uploaded_check
+
+        with patch("web_checker.prepare_uploaded_check", wraps=prepare_uploaded_check) as detect:
+            self.app.run()
+            self.select_worksheet("master.xlsx", "Archive")
+            self.assertEqual(self.check_files().results[0].count("NOT FOUND"), 1)
+            prepared = self.app.session_state["preparation"]
+            detect.reset_mock()
+
+            self.app.radio(key="check_mode").set_value("Manual").run()
+            self.select_worksheet("master.xlsx", "Active Accounts")
+            self.choose_header("Database lookup column for master.xlsx", "CHCODE")
+            self.choose_header("File lookup column for campaign.csv", "CHCODE")
+            self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+
+            self.app.radio(key="check_mode").set_value("Automatic").run()
+            self.assertEqual(self.selectbox_for("master.xlsx").value, "Archive")
+            self.assertIs(self.app.session_state["preparation"], prepared)
+            self.app.radio(key="check_mode").set_value("Manual").run()
+            self.assertEqual(self.selectbox_for("master.xlsx").value, "Active Accounts")
+            self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+            detect.assert_not_called()
+
+    def test_switching_from_manual_waits_for_check_before_scanning(self):
+        from web_checker import prepare_cms_files, prepare_uploaded_check
+
+        databases, self.databases = self.databases, []
+        files, self.files = self.files, []
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        self.databases, self.files = databases, files
+        self.app.run()
+        with (patch("web_checker.prepare_uploaded_check", wraps=prepare_uploaded_check) as detect,
+              patch("web_checker.prepare_cms_files", wraps=prepare_cms_files) as cms):
+            self.app.radio(key="check_mode").set_value("Automatic").run()
+            self.select_worksheet("master.xlsx", "Active Accounts")
+            detect.assert_not_called()
+            cms.assert_not_called()
+            self.assertFalse(self.app.button(key="preview_detection").disabled)
+            self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+            self.assertEqual(detect.call_count, 1)
+            self.assertEqual(cms.call_count, 1)
+
+    def test_apply_lookup_only_fills_files_with_matching_headers(self):
+        self.files.extend([
+            BrowserFile(csv_upload("matching.csv", [["CHCODE", "Name"], ["00123", "Alice Smith"]])),
+            BrowserFile(csv_upload("different.csv", [["Other ID", "Name"], ["00123", "Alice Smith"]])),
+        ])
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        self.select_worksheet("master.xlsx", "Active Accounts")
+        self.choose_header("Database lookup column for master.xlsx", "CHCODE")
+        self.choose_header("File lookup column for campaign.csv", "CHCODE")
+        button = next(button for button in self.app.button if "matching headers" in button.label)
+        button.click().run()
+        dropdowns = {box.label: box.value for box in self.app.selectbox}
+        self.assertEqual(dropdowns["File lookup column for matching.csv"], "CHCODE")
+        self.assertIsNone(dropdowns["File lookup column for different.csv"])
+        self.choose_header("File lookup column for different.csv", "Other ID")
+        self.assertEqual([result.count("MATCHED") for result in self.check_files().results], [1, 1, 1])
+
 
 if __name__ == "__main__":
     unittest.main()

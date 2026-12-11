@@ -85,13 +85,13 @@ def unlock_workbook(upload, fingerprint, password_key):
         st.session_state.setdefault("workbook_unlock_errors", {})[fingerprint] = str(error)
 
 
-def prompt_for_workbook_passwords(uploads):
+def prompt_for_workbook_passwords(uploads, *, keep_unlocked=None):
     upload_keys = [upload.fingerprint if excel_password_required(upload) else None for upload in uploads]
     protected = {key: upload for key, upload in zip(upload_keys, uploads) if key is not None}
     unlocked = st.session_state.get("unlocked_workbooks", {})
-    for key in unlocked.keys() - protected.keys():
+    for key in unlocked.keys() - protected.keys() - {keep_unlocked}:
         del unlocked[key]
-    if protected:
+    if protected or unlocked:
         st.session_state.unlocked_workbooks = unlocked
     else:
         st.session_state.pop("unlocked_workbooks", None)
@@ -473,23 +473,30 @@ def render_preparation(prepared, database_upload):
             st.caption(f"{ready_count} file(s) ready to check.")
 
 
-def select_automatic_sheets(uploads, role, known_sheets, active_sheets):
+def preserve_setup_choices(manual, fingerprints):
+    prefixes = ("database_worksheet_", "file_worksheet_") if manual else ("manual_database_", "manual_file_")
+    for key in tuple(st.session_state):
+        for prefix in prefixes:
+            if key.startswith(prefix) and key[len(prefix):].split("_", 1)[0] in fingerprints:
+                # Protect controls hidden by the other mode from widget cleanup.
+                st.session_state[key] = st.session_state[key]
+                break
+
+
+def select_automatic_sheets(uploads, role, metadata):
     occurrences = Counter()
     selected = []
     for upload in uploads:
         sheet = None
         fingerprint = upload.fingerprint
         if upload.name.lower().endswith((".xlsx", ".xlsm")) and not excel_password_required(upload):
-            if fingerprint not in active_sheets:
-                if fingerprint in known_sheets:
-                    active_sheets[fingerprint] = known_sheets[fingerprint]
-                else:
-                    try:
-                        active_sheets[fingerprint] = upload_sheets(upload)
-                    except Exception:
-                        # Preparation reports the workbook read error alongside the upload.
-                        active_sheets[fingerprint] = ()
-            sheets = active_sheets[fingerprint]
+            if fingerprint not in metadata:
+                try:
+                    metadata[fingerprint] = upload_sheets(upload)
+                except Exception:
+                    # Preparation reports the workbook read error alongside the upload.
+                    pass
+            sheets = metadata.get(fingerprint, ())
             if len(sheets) > 1:
                 automatic_label = "Automatic"
                 while automatic_label in sheets:
@@ -504,6 +511,7 @@ def select_automatic_sheets(uploads, role, known_sheets, active_sheets):
 
 def manual_sources(uploads, role, metadata):
     selected = []
+    lookups = {}
     occurrences = Counter()
     for upload in uploads:
         fingerprint = upload.fingerprint
@@ -521,12 +529,13 @@ def manual_sources(uploads, role, metadata):
                 if not sheets:
                     st.error("This workbook has no worksheets.")
                     continue
-                sheet = st.selectbox(f"Worksheet for {upload.name}", sheets, key=f"{key}_sheet",
-                                     index=0 if len(sheets) == 1 else None, placeholder="Choose a worksheet")
+                sheet = sheets[0] if len(sheets) == 1 else st.selectbox(
+                    f"Worksheet for {upload.name}", sheets, key=f"{key}_sheet", index=None,
+                    placeholder="Choose a worksheet")
                 if sheet is None:
                     continue
                 header_row = st.number_input(f"Header row for {upload.name}", min_value=1, max_value=1_048_576,
-                                             value=1, step=1, key=f"{key}_{sheet}_row",
+                                             step=1, key=f"{key}_{sheet}_row",
                                              help="Enter the row that contains your column names.")
                 inspection_key = (fingerprint, sheet, header_row)
                 if inspection_key not in metadata:
@@ -536,27 +545,40 @@ def manual_sources(uploads, role, metadata):
                 st.error(f"Could not read {upload.name}. {error}")
                 continue
             layout_key = f"{key}_{sheet}_{header_row}"
+            lookup_key = f"{layout_key}_lookup"
             column = st.selectbox(f"{role.capitalize()} lookup column for {upload.name}", info.headers,
-                                  key=f"{layout_key}_lookup", index=None, placeholder="Choose a header")
+                                  key=lookup_key, index=None, placeholder="Choose a header")
+            lookups.setdefault(info.headers, []).append((lookup_key, column))
             if column is not None:
                 source = UploadedSource(upload, sheet, column, allow_unnamed_headers=True, header_row=header_row)
                 selected.append((source, info, layout_key))
-    return selected
+    return selected, lookups
 
 
-def render_manual_preparation(database_uploads, file_uploads):
-    if not database_uploads or not file_uploads:
-        st.caption("Add a database and at least one file to set up a manual check.")
+def apply_lookup(keys, column):
+    for key in keys:
+        st.session_state[key] = column
+
+
+def render_manual_preparation(database_uploads, file_uploads, metadata):
+    if not database_uploads and not file_uploads:
         return []
     st.caption("Choose the worksheet and lookup column for each upload. The checker selects comparison fields automatically.")
-    metadata = st.session_state.setdefault("manual_inspections", {})
     left, right = st.columns(2)
     with left:
-        st.markdown("**Databases**")
-        databases = manual_sources(database_uploads, "database", metadata)
+        databases, _ = manual_sources(database_uploads, "database", metadata)
     with right:
-        st.markdown("**Files to check**")
-        files = manual_sources(file_uploads, "file", metadata)
+        files, lookups = manual_sources(file_uploads, "file", metadata)
+        for group in lookups.values():
+            chosen = {column for _, column in group if column is not None}
+            empty = [key for key, column in group if column is None]
+            if empty and len(chosen) == 1:
+                column, = chosen
+                count = len(empty)
+                st.button(f"Apply {column} to {count} more {'file' if count == 1 else 'files'} with matching headers",
+                          key=f"apply_{group[0][0]}", on_click=apply_lookup, args=(empty, column))
+    if not database_uploads or not file_uploads:
+        return []
     if len(databases) != len(database_uploads) or len(files) != len(file_uploads):
         return []
 
@@ -599,6 +621,22 @@ def render_manual_preparation(database_uploads, file_uploads):
     return preparations
 
 
+def detect_automatic_layout(databases, files, database_sheets, file_sheets):
+    with st.spinner("Detecting worksheets, headers, and lookup columns..."):
+        prepared = [prepare_uploaded_check(database, files, database_sheet=sheet, file_sheets=file_sheets,
+                                           retain_database=len(databases) == 1)
+                    for database, sheet in zip(databases, database_sheets)]
+    st.session_state.preparation = prepared
+    return prepared
+
+
+def detect_cms_layout(files, file_sheets, signature):
+    cms_files = prepare_cms_files(files, file_sheets=file_sheets)
+    st.session_state.cms_files = cms_files
+    st.session_state.cms_detection_signature = signature
+    return cms_files
+
+
 def main():
     st.set_page_config(page_title="File Checker", page_icon=":material/fact_check:", layout="wide", initial_sidebar_state="collapsed")
     apply_style()
@@ -608,6 +646,7 @@ def main():
             st.title("File checker")
         with restart:
             st.button("Start over", on_click=clear_session, key="clear_session", type="tertiary", width="stretch")
+        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
         epoch = st.session_state.get("upload_epoch", 0)
         left, right = st.columns(2)
         with left:
@@ -620,8 +659,6 @@ def main():
                 st.subheader("2. Add files to check")
                 uploaded_files = st.file_uploader("Files to check", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
                                                   key=f"files_upload_{epoch}", label_visibility="collapsed")
-        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
-
         # Accept a single file object as well as Streamlit's multiple-upload list.
         if database_files is None:
             database_files = []
@@ -630,63 +667,86 @@ def main():
         database_uploads = read_uploads(database_files, "database_upload_bytes")
         file_uploads = read_uploads(uploaded_files, "campaign_upload_bytes")
         database_count = len(database_uploads)
+        unlocked = st.session_state.get("unlocked_workbooks", {})
+        source_uploads = database_uploads + file_uploads
+        readable = [unlocked.get(upload.fingerprint, upload) for upload in source_uploads]
+        database_fingerprints = tuple(upload.fingerprint for upload in readable[:database_count])
+        file_fingerprints = tuple(upload.fingerprint for upload in readable[database_count:])
+        upload_signature = (database_fingerprints, file_fingerprints)
+        if st.session_state.get("setup_upload_signature") != upload_signature:
+            if st.session_state.get("setup_upload_signature", ((), ()))[1] != file_fingerprints:
+                st.session_state.pop("cms_detection_signature", None)
+                st.session_state.pop("cms_files", None)
+            active = set(database_fingerprints + file_fingerprints)
+            st.session_state.upload_inspections = {
+                key: value for key, value in st.session_state.get("upload_inspections", {}).items()
+                if (key[0] if isinstance(key, tuple) else key) in active
+            }
+            st.session_state.pop("preparation", None)
+            st.session_state.setup_upload_signature = upload_signature
+        metadata = st.session_state.setdefault("upload_inspections", {})
+        preserve_setup_choices(manual, set(database_fingerprints + file_fingerprints))
+        if manual:
+            st.session_state.defer_automatic_detection = True
+            cached = st.session_state.get("preparation", ())
+            if any(check.database_table is not None for check in cached):
+                st.session_state.preparation = [replace(check, database_table=None) for check in cached]
+        defer = st.session_state.get("defer_automatic_detection", False)
         cms_files = ()
+        cms_pending = False
+        cms_signature = None
         database_sheets = file_sheets = ()
         if not manual:
-            unlocked = st.session_state.get("unlocked_workbooks", {})
-            readable_databases = [unlocked.get(upload.fingerprint, upload) for upload in database_uploads]
-            readable_files = [unlocked.get(upload.fingerprint, upload) for upload in file_uploads]
-            known_sheets = st.session_state.get("automatic_sheets", {})
-            active_sheets = {}
             left, right = st.columns(2)
             with left:
-                database_sheets = select_automatic_sheets(readable_databases, "database", known_sheets, active_sheets)
+                database_sheets = select_automatic_sheets(readable[:database_count], "database", metadata)
             with right:
-                file_sheets = select_automatic_sheets(readable_files, "file", known_sheets, active_sheets)
-            st.session_state.automatic_sheets = active_sheets
-            cms_signature = (AUTO_DETECTION_VERSION, tuple(upload.fingerprint for upload in readable_files), file_sheets)
-            if st.session_state.get("cms_detection_signature") != cms_signature:
-                st.session_state.cms_files = prepare_cms_files(readable_files, file_sheets=file_sheets)
-                st.session_state.cms_detection_signature = cms_signature
-            cms_files = st.session_state.cms_files
+                file_sheets = select_automatic_sheets(readable[database_count:], "file", metadata)
+            cms_signature = (AUTO_DETECTION_VERSION, file_fingerprints, file_sheets)
+            if st.session_state.get("cms_detection_signature") == cms_signature:
+                cms_files = st.session_state.cms_files
+            elif defer:
+                cms_pending = any(not excel_password_required(upload) for upload in readable[database_count:])
+            else:
+                cms_files = detect_cms_layout(readable[database_count:], file_sheets, cms_signature)
         saved_cms = saved_cms_reference() if cms_files else None
-        uploads = prompt_for_workbook_passwords(database_uploads + file_uploads + ([saved_cms] if saved_cms else []))
+        if saved_cms:
+            st.session_state.cms_reference_fingerprint = saved_cms.fingerprint
+        elif not (manual or cms_pending):
+            st.session_state.pop("cms_reference_fingerprint", None)
+        uploads = prompt_for_workbook_passwords(source_uploads + ([saved_cms] if saved_cms else []),
+                                               keep_unlocked=st.session_state.get("cms_reference_fingerprint"))
         cms_reference = uploads.pop() if saved_cms else None
         cms_ready = cms_reference is not None and not excel_password_required(cms_reference)
         database_uploads, file_uploads = uploads[:database_count], uploads[database_count:]
-        database_fingerprints = tuple(upload.fingerprint for upload in database_uploads)
-        file_fingerprints = tuple(upload.fingerprint for upload in file_uploads)
-        current_inputs = (AUTO_DETECTION_VERSION, manual, database_fingerprints, database_sheets,
-                          file_fingerprints, file_sheets,
-                          cms_reference.fingerprint if cms_reference else None)
+        automatic_settings = (AUTO_DETECTION_VERSION, upload_signature, database_sheets, file_sheets)
+        if not manual and st.session_state.get("automatic_settings") != automatic_settings:
+            st.session_state.pop("preparation", None)
+            st.session_state.automatic_settings = automatic_settings
+        current_inputs = (manual, automatic_settings, cms_reference.fingerprint if cms_reference else None)
         if st.session_state.get("input_signature") != current_inputs:
             reset_results()
-            st.session_state.pop("preparation", None)
-            inspections = st.session_state.pop("manual_inspections", {})
-            if manual:
-                active = set(database_fingerprints + file_fingerprints)
-                st.session_state.manual_inspections = {
-                    key: value for key, value in inspections.items()
-                    if (key[0] if isinstance(key, tuple) else key) in active
-                }
             st.session_state.input_signature = current_inputs
 
         preparations = []
+        automatic_pending = False
         if not manual and database_uploads and file_uploads:
-            if "preparation" not in st.session_state:
-                with st.spinner("Detecting worksheets, headers, and lookup columns..."):
-                    st.session_state.preparation = [prepare_uploaded_check(database, file_uploads, database_sheet=sheet,
-                                                                           file_sheets=file_sheets,
-                                                                           retain_database=len(database_uploads) == 1)
-                                                    for database, sheet in zip(database_uploads, database_sheets)]
-            preparations = st.session_state.preparation
+            if "preparation" in st.session_state:
+                preparations = st.session_state.preparation
+            elif defer:
+                automatic_pending = not any(excel_password_required(upload) for upload in database_uploads)
+            else:
+                preparations = detect_automatic_layout(database_uploads, file_uploads, database_sheets, file_sheets)
 
+        preview = False
         with st.container(key="check_preparation"):
             if manual:
-                preparations = render_manual_preparation(database_uploads, file_uploads)
+                preparations = render_manual_preparation(database_uploads, file_uploads, metadata)
             else:
                 for database_upload, prepared in zip(database_uploads, preparations):
                     render_preparation(prepared, database_upload)
+                if automatic_pending or cms_pending:
+                    preview = st.button("Preview detection", key="preview_detection")
             if cms_files:
                 if not saved_cms:
                     st.warning("The CMS agent reference is unavailable.")
@@ -699,15 +759,25 @@ def main():
             elif not manual and database_uploads and not file_uploads:
                 st.caption("Add at least one file to check.")
 
-        ready = bool(preparations and file_uploads and all(
-            item.database and not item.database_error for item in preparations)) or bool(
-                not database_uploads and cms_ready and cms_files)
+        ready = (bool(preparations and all(item.database and not item.database_error for item in preparations))
+                 or automatic_pending or (not database_uploads and bool(cms_pending or (cms_ready and cms_files))))
         options = Options(mapped_fields=True, manual=True) if manual else AUTOMATIC_OPTIONS
         signature = tuple(configuration_signature(check.database, [item.source for item in check.files], options)
                           for check in preparations) if ready else None
         if st.session_state.get("check_run") and st.session_state.get("check_signature") != signature:
             reset_results()
-        if st.button("3. Check files", type="primary", key="run_check", disabled=not ready, width="stretch"):
+        check_clicked = st.button("3. Check files", type="primary", key="run_check", disabled=not ready, width="stretch")
+        if preview or (check_clicked and (automatic_pending or cms_pending)):
+            if automatic_pending:
+                preparations = detect_automatic_layout(database_uploads, file_uploads, database_sheets, file_sheets)
+            if cms_pending:
+                cms_files = detect_cms_layout(file_uploads, file_sheets, cms_signature)
+            if (preview or any(check.database_error for check in preparations)
+                    or (cms_pending and (not preparations or (cms_files and saved_cms_reference())))):
+                st.rerun()
+            signature = tuple(configuration_signature(check.database, [item.source for item in check.files], options)
+                              for check in preparations)
+        if check_clicked:
             reset_results()
             progress = st.progress(0, text="Reading your database...")
 

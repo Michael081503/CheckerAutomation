@@ -127,6 +127,19 @@ class CmsWebTests(unittest.TestCase):
         self.assertEqual(result.source.sheet, "Current")
         self.assertEqual(result.count("MATCHED"), 1)
 
+    def test_switching_to_automatic_discovers_cms_on_request_and_keeps_the_unlock(self):
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        self.files = [BrowserFile(csv_upload("tags.csv", [["CMS"], ["ORBIT"]]))]
+        self.app.radio(key="check_mode").set_value("Automatic").run()
+        self.assertFalse(self.app.text_input)
+        self.app.button(key="preview_detection").click().run()
+        self.unlock_reference()
+        self.assertEqual(self.check().results[0].count("MATCHED"), 1)
+        self.app.radio(key="check_mode").set_value("Manual").run()
+        self.app.radio(key="check_mode").set_value("Automatic").run()
+        self.assertFalse(self.app.text_input)
+        self.assertEqual(self.check().results[0].count("MATCHED"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

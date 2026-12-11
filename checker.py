@@ -24,7 +24,7 @@ from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
 from openpyxl.xml.functions import iterparse
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 24
+COMPARISON_VERSION = 25
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -854,6 +854,30 @@ def suggest_mappings(file_headers: list[str], database_headers: list[str],
     return mappings
 
 
+def suggest_manual_mappings(file_headers: list[str], database_headers: list[str],
+                            file_key: str, database_key: str) -> list[ColumnMapping]:
+    """Use established field mappings while keeping the selected lookup fixed."""
+    suggestions = suggest_mappings(file_headers, database_headers, file_key, database_key)
+    excluded = {file_key.casefold(), "flow_stage"}
+    if (file_key.casefold() == "email" and database_key.casefold() == "email address"
+            and is_cimb_database(database_headers) and is_cimb_email_blast(file_headers)):
+        excluded.add("primary_key")
+    return [ColumnMapping(file_key, database_key),
+            *(item for item in suggestions if item.file_column.casefold() not in excluded
+              and item.database_column != database_key
+              and not item.file_column.casefold().startswith("unnamed column "))]
+
+
+def _field_mappings(target: Table, table: Table, source: Source, database_key: str,
+                    options: Options) -> list[ColumnMapping]:
+    if source.mappings is not None:
+        return list(source.mappings)
+    if not source.has_headers:
+        return [ColumnMapping(source.column, database_key)]
+    suggest = suggest_manual_mappings if options.manual else suggest_mappings
+    return suggest(target.headers, table.headers, source.column, database_key)
+
+
 def is_customer_name_column(header: str) -> bool:
     name = re.sub(r"\s+\[\d+\]$", "", header.strip())
     return re.sub(r"[^a-z0-9]", "", name.casefold()) in CUSTOMER_NAME_ALIASES
@@ -944,24 +968,19 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                     result: FileResult, options: Options, lookup: dict, database_rows: dict[int, tuple],
                     cancelled: Callable[[], bool]) -> None:
     result.comparison_mode = "Uploaded rows"
-    if source.mappings is not None:
-        mappings = list(source.mappings)
-    elif source.has_headers:
-        mappings = suggest_mappings(target.headers, table.headers, source.column, database.column)
-        if is_datagrid_pair(target.headers, table.headers, source.column, database.column):
-            # Some email exports leave their unused legacy identifier empty.
-            # Only automatic mappings may omit an entirely blank secondary ID;
-            # the lookup key and partially populated identifiers remain checked.
-            for item in mappings:
-                if item.file_column != source.column and item.file_column.casefold() in CHCODE_ALIASES[1:]:
-                    position = target.headers.index(item.file_column)
-                    if target.rows and all(values[position] is None or not str(values[position]).strip()
-                                           for _, values in target.rows):
-                        result.unchecked_reasons[item.file_column] = (
-                            f"Optional identifier is blank in every row; {source.column} identifies the {database.column} record")
-            mappings = [item for item in mappings if item.file_column not in result.unchecked_reasons]
-    else:
-        mappings = [ColumnMapping(source.column, database.column)]
+    mappings = _field_mappings(target, table, source, database.column, options)
+    if (source.mappings is None and source.has_headers
+            and is_datagrid_pair(target.headers, table.headers, source.column, database.column)):
+        # Some email exports leave their unused legacy identifier empty.
+        # The lookup key and partially populated identifiers remain checked.
+        for item in mappings:
+            if item.file_column != source.column and item.file_column.casefold() in CHCODE_ALIASES[1:]:
+                position = target.headers.index(item.file_column)
+                if target.rows and all(values[position] is None or not str(values[position]).strip()
+                                       for _, values in target.rows):
+                    result.unchecked_reasons[item.file_column] = (
+                        f"Optional identifier is blank in every row; {source.column} identifies the {database.column} record")
+        mappings = [item for item in mappings if item.file_column not in result.unchecked_reasons]
     if result.flow_stage_required:
         if source.mappings is not None and any(item.file_column == result.flow_stage_column for item in mappings):
             raise ValueError("FLOW_STAGE is the file identifier and must not be mapped to a database column.")
@@ -978,8 +997,10 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     result.mappings = mappings
     result.ignored_columns = [name for name in target.headers if name not in {item.file_column for item in mappings}
                               and name != result.flow_stage_column]
-    profile_headers = [] if options.manual else target.headers
-    cimb = is_cimb_database(table.headers) and is_cimb_email_blast(profile_headers)
+    profile_headers = [] if options.manual and source.mappings is not None else target.headers
+    cimb_lookup = (source.column.casefold(), database.column.casefold())
+    cimb = (is_cimb_database(table.headers) and is_cimb_email_blast(profile_headers)
+            and (not options.manual or cimb_lookup in {("primary_key", "loan account no."), ("email", "email address")}))
     cimb_key_position = target.headers.index(find_header(target.headers, "primary_key")) if cimb else None
     cimb_email_check = (cimb and source.column.casefold() == "email" and database.column.casefold() == "email address"
                         and not any(item.file_column.casefold() == "primary_key" for item in mappings))
@@ -1056,7 +1077,8 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                       and item.file_column != source.column}
     maya_name_mapping = None
     if is_maya_email_pair(profile_headers, table.headers):
-        maya_name_mapping = next((item for item in mappings if _is_maya_campaign_name(item)), None)
+        maya_name_mapping = next((item for item in mappings if item.file_column != source.column
+                                  and _is_maya_campaign_name(item)), None)
         if maya_name_mapping is not None:
             maya_surname_position = table.headers.index(find_header(table.headers, "LAST_NAME"))
 
@@ -1241,8 +1263,7 @@ def check_files(database: Source, files: list[Source], options: Options,
                     raise ValueError("Per-file database lookup columns support uploaded-row checks only.")
                 if source.database_column not in table.headers:
                     raise ValueError(f"Database column '{source.database_column}' no longer exists.")
-                mappings = (list(source.mappings) if source.mappings is not None else
-                            suggest_mappings(target.headers, table.headers, source.column, source.database_column))
+                mappings = _field_mappings(target, table, source, source.database_column, options)
                 key_mappings = [item for item in mappings if item.file_column == source.column]
                 if len(key_mappings) != 1 or key_mappings[0].database_column != source.database_column:
                     raise ValueError(f"The {source.column}-to-{source.database_column} mapping is required.")
@@ -1514,7 +1535,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
             mapping_sheet.freeze_panes = "A2"
             append(mapping_sheet, ["File column", "Database column", "Comparison", "Coverage", "Rule"])
             mapped = {item.file_column: item for item in result.mappings}
-            profile_headers = [] if options.manual else result.headers
+            profile_headers = [] if options.manual and result.source.mappings is not None else result.headers
             for header in result.headers:
                 item = mapped.get(header)
                 if header == result.flow_stage_column:
@@ -1574,7 +1595,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                         elif header.casefold() == "product":
                             rule = "PERSONAL LOAN = PLOAN CO / PLOAN PCO; LAZPAY = LAZPAY CO / LAZPAY PCO; other values require text equality"
                         rule += f"; all {len(result.mappings)} checked fields must match the same database record"
-                    if (_is_maya_campaign_name(item)
+                    if (item.file_column != result.source.column and _is_maya_campaign_name(item)
                             and is_maya_email_pair(profile_headers, result.database_headers)):
                         rule = "Checks the first initial from NAME and the full LAST_NAME on the same account using the case and space options"
                     if (item.comparison == "Text" and item.file_column != result.source.column

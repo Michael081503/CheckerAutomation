@@ -16,14 +16,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 24)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 25)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 36:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 37:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     import cms_checker as _cms_checker
@@ -31,7 +31,7 @@ if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 36:
     importlib.reload(_cms_checker)
     importlib.reload(_web_checker)
 
-from checker import ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column
+from checker import ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column, suggest_manual_mappings
 from web_checker import (AUTOMATIC_OPTIONS, AUTO_DETECTION_VERSION, PreparedCheck, PreparedUpload, Upload,
                          UploadedSource, WorkbookUnlockError, configuration_signature, excel_password_required,
                          inspect_upload, prepare_cms_files, prepare_uploaded_check, run_prepared_check,
@@ -324,7 +324,8 @@ def render_file_details(result, run, index):
                    for item in result.mappings):
                 st.caption("Question marks are ignored when comparing customer names. Original names are kept in the report.")
                 st.caption("The replacement character (�) matches Ñ/ñ at the same position in a customer name; other letters must match.")
-            if not run.options.manual and is_hsbc_mobile_pair(result.headers, result.database_headers, result.source.column, result.database_match_column):
+            if ((not run.options.manual or result.source.mappings is None)
+                    and is_hsbc_mobile_pair(result.headers, result.database_headers, result.source.column, result.database_match_column)):
                 st.caption("Leading Mr./Ms., Mr. and Ms. titles are ignored in last names. The surname and suffixes are still checked; original values stay in the report.")
             if result.source.database_column:
                 st.caption(f"All mapped fields are compared on the same database record using {result.source.column} → {result.database_match_column}.")
@@ -547,7 +548,7 @@ def render_manual_preparation(database_uploads, file_uploads):
     if not database_uploads or not file_uploads:
         st.caption("Add a database and at least one file to set up a manual check.")
         return []
-    st.caption("Choose the worksheet and lookup column for each upload. Lookup values are compared as text.")
+    st.caption("Choose the worksheet and lookup column for each upload. The checker selects comparison fields automatically.")
     metadata = st.session_state.setdefault("manual_inspections", {})
     left, right = st.columns(2)
     with left:
@@ -564,21 +565,32 @@ def render_manual_preparation(database_uploads, file_uploads):
     for database, database_info, database_key in databases:
         prepared_files = []
         for source, info, file_key in files:
-            pair_key = f"{database_key}_{file_key}"
-            mappings = [ColumnMapping(source.column, database.column)]
-            with st.expander(f"Additional fields for {source.upload.name} against {database.upload.name}"):
-                fields = st.multiselect("File columns to compare",
-                                        [header for header in info.headers if header != source.column],
-                                        key=f"{pair_key}_fields")
-                for field in fields:
-                    database_field = st.selectbox(f"Database column for {field}", database_info.headers,
-                                                  key=f"{pair_key}_{field}_mapping", index=None,
-                                                  placeholder="Choose a header")
-                    if database_field is None:
-                        complete = False
+            pair_key = f"{database_key}_{database_info.headers.index(database.column)}_{file_key}_{info.headers.index(source.column)}"
+            mappings = None
+            with st.expander(f"Comparison fields for {source.upload.name} against {database.upload.name}"):
+                if st.checkbox("Choose comparison fields manually", key=f"{pair_key}_custom"):
+                    custom = [ColumnMapping(source.column, database.column)]
+                    fields = st.multiselect("File columns to compare",
+                                            [header for header in info.headers if header != source.column],
+                                            key=f"{pair_key}_fields")
+                    for field in fields:
+                        database_field = st.selectbox(f"Database column for {field}", database_info.headers,
+                                                      key=f"{pair_key}_{field}_mapping", index=None,
+                                                      placeholder="Choose a header")
+                        if database_field is None:
+                            complete = False
+                        else:
+                            custom.append(ColumnMapping(field, database_field))
+                    mappings = tuple(custom)
+                else:
+                    suggestions = suggest_manual_mappings(info.headers, database_info.headers,
+                                                          source.column, database.column)[1:]
+                    if suggestions:
+                        st.dataframe([{"File column": item.file_column, "Database column": item.database_column}
+                                      for item in suggestions], hide_index=True, width="stretch")
                     else:
-                        mappings.append(ColumnMapping(field, database_field))
-            mapped_source = replace(source, mappings=tuple(mappings), database_column=database.column)
+                        st.caption("Only the selected lookup will be checked.")
+            mapped_source = replace(source, mappings=mappings, database_column=database.column)
             prepared_files.append(PreparedUpload(mapped_source, info))
         preparations.append(PreparedCheck(database, database_info, tuple(prepared_files)))
     if not complete:

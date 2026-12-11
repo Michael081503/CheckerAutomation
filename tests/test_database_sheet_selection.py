@@ -155,6 +155,7 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.choose_header("Database lookup column for master.xlsx", "Reference")
         self.select_worksheet("campaign.xlsx", "East")
         self.choose_header("File lookup column for campaign.xlsx", "Ticket")
+        next(box for box in self.app.checkbox if box.label == "Choose comparison fields manually").check().run()
         self.app.multiselect[0].set_value(["Region"]).run()
         self.assertTrue(self.app.button(key="run_check").disabled)
         self.choose_header("Database column for Region", "Customer [2]")
@@ -178,6 +179,48 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertTrue(self.app.button(key="run_check").disabled)
         self.choose_header("File lookup column for campaign.xlsx", "Other ID")
         self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+
+    def test_manual_lookup_automatically_checks_maya_name_and_email_from_that_record(self):
+        self.databases = [BrowserFile(workbook_upload("endorsement.xlsx", [
+            ("ACTIVE", [["PLACEMENT", "ACCOUNT NUMBER", "ENDO STAT", "NAME", "LAST_NAME", "EMAIL_ADDRESS",
+                         "OUTSOURCED_CASE_ID", "ACCOUNT_NUMBER", "PRODUCT_NAME"],
+                        ["Export", 111, "Active", "Example Middle De One", "De One", "one@example.test",
+                         "case1", "external1", "Loan"],
+                        ["Export", 222, "Active", "Example Two", "Two", "two@example.test",
+                         "case2", "external2", "Loan"]]),
+        ]))]
+        self.files = [BrowserFile(csv_upload("maya.csv", [
+            ["email", "cc", "name", "primary_key", "indexone_uid"],
+            ["one@example.test", "", "E De One", "external1", ""],
+            ["two@example.test", "", "E Two", "external1", ""],
+            ["two@example.test", "", "E Two", "222", ""],
+        ]))]
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        self.choose_header("Database lookup column for endorsement.xlsx", "ACCOUNT_NUMBER")
+        self.choose_header("File lookup column for maya.csv", "primary_key")
+        self.assertFalse(self.app.multiselect)
+        self.assertEqual(self.app.dataframe[0].value.to_dict("records"), [
+            {"File column": "email", "Database column": "EMAIL_ADDRESS"},
+            {"File column": "name", "Database column": "NAME"},
+        ])
+
+        check = self.check_files()
+        result = check.results[0]
+        self.assertEqual(result.database_match_column, "ACCOUNT_NUMBER")
+        self.assertEqual([row[1] for row in result.records], ["MATCHED", "DIFFERENT", "NOT FOUND"])
+        self.assertEqual(result.ignored_columns, ["cc", "indexone_uid"])
+        self.assertEqual([(issue[2], issue[4]) for issue in result.differences], [
+            ("email → EMAIL_ADDRESS", "one@example.test"), ("name → NAME", "E De One"),
+        ])
+        report = load_workbook(io.BytesIO(check.report), read_only=True)
+        try:
+            self.assertIn("full LAST_NAME", report["Mappings 001"]["E4"].value)
+        finally:
+            report.close()
+
+        self.choose_header("Database lookup column for endorsement.xlsx", "ACCOUNT NUMBER")
+        self.assertNotIn("check_run", self.app.session_state)
+        self.assertEqual([row[1] for row in self.check_files().results[0].records], ["NOT FOUND", "NOT FOUND", "MATCHED"])
 
     def test_manual_csv_uses_the_selected_header_row_and_lookup(self):
         self.databases = [BrowserFile(csv_upload("master.csv", [["Reference", "Alt"], ["001", "XYZ"]]))]

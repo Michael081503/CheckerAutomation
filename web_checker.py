@@ -24,7 +24,7 @@ from checker import (
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 from cms_checker import CmsWorksheetError, check_cms_table, find_cms_table, read_cms_roster
 
-AUTO_DETECTION_VERSION = 36
+AUTO_DETECTION_VERSION = 37
 AUTOMATIC_OPTIONS = Options(mapped_fields=True, require_flow_stage=True, allow_missing_flow_stage=True)
 
 

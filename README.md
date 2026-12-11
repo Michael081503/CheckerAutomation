@@ -2,14 +2,14 @@
 
 A Streamlit app for validating rows in Excel or CSV files against one or more databases. Upload your databases and files, review the detected layout, and click **Check files**. Every file is checked independently against every database. The app automatically detects headers, finds the lookup column, compares supported fields, and provides one Excel report download. It supports SALAD master lists, PARKED and LEGACY assignment templates, unfamiliar exports with reliable account identifiers, CHCODE campaign files, HSBC mobile blasts, DataGrid email blasts, SALAD and PL endorsement email blasts, PL and SALAD Viber blasts, and files without headers. It is prepared for Streamlit Community Cloud.
 
-The interface uses a dark theme with compact upload panels, a teal check button, and results that expand when you need details. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and columns yourself.
+The interface uses a dark theme with compact upload panels, a teal check button, and results that expand when you need details. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
 
 ## Manual checks
 
 1. Choose **Manual** under **Check mode** and upload your databases and files to check.
 2. For each Excel upload, select its worksheet. CSV uploads use a single sheet. Set **Header row** if the column names start below row 1.
 3. Choose a **Database lookup column** and a **File lookup column** from the headers in their selected worksheets. The column names can differ.
-4. To check more than the lookup, open **Additional fields** for the file and database. Choose the file columns and pair each one with its database column.
+4. The checker picks comparison fields based on the headers and supported layouts. Open **Comparison fields** to review them or select **Choose comparison fields manually** to use your own mappings.
 5. Select **Check files** and download the Excel report. Changing a selection clears the old report.
 
 Manual checks use the selected columns and compare lookup values as text. A row passes when the lookup and all additional fields match on the same database row. For saved CMS agent roster checks, use **Automatic**.

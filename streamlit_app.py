@@ -473,14 +473,14 @@ def render_preparation(prepared, database_upload):
             st.caption(f"{ready_count} file(s) ready to check.")
 
 
-def preserve_setup_choices(manual, fingerprints):
-    prefixes = ("database_worksheet_", "file_worksheet_") if manual else ("manual_database_", "manual_file_")
-    for key in tuple(st.session_state):
-        for prefix in prefixes:
-            if key.startswith(prefix) and key[len(prefix):].split("_", 1)[0] in fingerprints:
-                # Protect controls hidden by the other mode from widget cleanup.
-                st.session_state[key] = st.session_state[key]
-                break
+def setup_widget(render, label, *args, key, **kwargs):
+    # A hidden widget loses its widget key. Restore its saved value when it remounts.
+    choices = st.session_state.setdefault("setup_choices", {})
+    if key in choices and key not in st.session_state:
+        st.session_state[key] = choices[key]
+    value = render(label, *args, key=key, **kwargs)
+    choices[key] = value
+    return value
 
 
 def select_automatic_sheets(uploads, role, metadata):
@@ -502,7 +502,7 @@ def select_automatic_sheets(uploads, role, metadata):
                 while automatic_label in sheets:
                     automatic_label += " (default)"
                 key = f"{role}_worksheet_{fingerprint}_{occurrences[fingerprint]}"
-                sheet = st.selectbox(f"Worksheet for {upload.name}", ("", *sheets), key=key,
+                sheet = setup_widget(st.selectbox, f"Worksheet for {upload.name}", ("", *sheets), key=key,
                                      format_func=lambda name, label=automatic_label: name or label) or None
         selected.append(sheet)
         occurrences[fingerprint] += 1
@@ -529,14 +529,14 @@ def manual_sources(uploads, role, metadata):
                 if not sheets:
                     st.error("This workbook has no worksheets.")
                     continue
-                sheet = sheets[0] if len(sheets) == 1 else st.selectbox(
-                    f"Worksheet for {upload.name}", sheets, key=f"{key}_sheet", index=None,
+                sheet = sheets[0] if len(sheets) == 1 else setup_widget(
+                    st.selectbox, f"Worksheet for {upload.name}", sheets, key=f"{key}_sheet", index=None,
                     placeholder="Choose a worksheet")
                 if sheet is None:
                     continue
-                header_row = st.number_input(f"Header row for {upload.name}", min_value=1, max_value=1_048_576,
-                                             step=1, key=f"{key}_{sheet}_row",
-                                             help="Enter the row that contains your column names.")
+                header_row = setup_widget(st.number_input, f"Header row for {upload.name}", min_value=1,
+                                          max_value=1_048_576, step=1, key=f"{key}_{sheet}_row",
+                                          help="Enter the row that contains your column names.")
                 inspection_key = (fingerprint, sheet, header_row)
                 if inspection_key not in metadata:
                     metadata[inspection_key] = inspect_upload(upload, sheet, header_row=header_row)
@@ -546,7 +546,7 @@ def manual_sources(uploads, role, metadata):
                 continue
             layout_key = f"{key}_{sheet}_{header_row}"
             lookup_key = f"{layout_key}_lookup"
-            column = st.selectbox(f"{role.capitalize()} lookup column for {upload.name}", info.headers,
+            column = setup_widget(st.selectbox, f"{role.capitalize()} lookup column for {upload.name}", info.headers,
                                   key=lookup_key, index=None, placeholder="Choose a header")
             lookups.setdefault(info.headers, []).append((lookup_key, column))
             if column is not None:
@@ -590,13 +590,13 @@ def render_manual_preparation(database_uploads, file_uploads, metadata):
             pair_key = f"{database_key}_{database_info.headers.index(database.column)}_{file_key}_{info.headers.index(source.column)}"
             mappings = None
             with st.expander(f"Comparison fields for {source.upload.name} against {database.upload.name}"):
-                if st.checkbox("Choose comparison fields manually", key=f"{pair_key}_custom"):
+                if setup_widget(st.checkbox, "Choose comparison fields manually", key=f"{pair_key}_custom"):
                     custom = [ColumnMapping(source.column, database.column)]
-                    fields = st.multiselect("File columns to compare",
-                                            [header for header in info.headers if header != source.column],
-                                            key=f"{pair_key}_fields")
+                    fields = setup_widget(st.multiselect, "File columns to compare",
+                                          [header for header in info.headers if header != source.column],
+                                          key=f"{pair_key}_fields")
                     for field in fields:
-                        database_field = st.selectbox(f"Database column for {field}", database_info.headers,
+                        database_field = setup_widget(st.selectbox, f"Database column for {field}", database_info.headers,
                                                       key=f"{pair_key}_{field}_mapping", index=None,
                                                       placeholder="Choose a header")
                         if database_field is None:
@@ -608,8 +608,7 @@ def render_manual_preparation(database_uploads, file_uploads, metadata):
                     suggestions = suggest_manual_mappings(info.headers, database_info.headers,
                                                           source.column, database.column)[1:]
                     if suggestions:
-                        st.dataframe([{"File column": item.file_column, "Database column": item.database_column}
-                                      for item in suggestions], hide_index=True, width="stretch")
+                        st.text("\n".join(f"{item.file_column} → {item.database_column}" for item in suggestions))
                     else:
                         st.caption("Only the selected lookup will be checked.")
             mapped_source = replace(source, mappings=mappings, database_column=database.column)
@@ -682,10 +681,13 @@ def main():
                 key: value for key, value in st.session_state.get("upload_inspections", {}).items()
                 if (key[0] if isinstance(key, tuple) else key) in active
             }
+            st.session_state.setup_choices = {
+                key: value for key, value in st.session_state.get("setup_choices", {}).items()
+                if any(fingerprint in key for fingerprint in active)
+            }
             st.session_state.pop("preparation", None)
             st.session_state.setup_upload_signature = upload_signature
         metadata = st.session_state.setdefault("upload_inspections", {})
-        preserve_setup_choices(manual, set(database_fingerprints + file_fingerprints))
         if manual:
             st.session_state.defer_automatic_detection = True
             cached = st.session_state.get("preparation", ())
@@ -766,7 +768,7 @@ def main():
                           for check in preparations) if ready else None
         if st.session_state.get("check_run") and st.session_state.get("check_signature") != signature:
             reset_results()
-        check_clicked = st.button("3. Check files", type="primary", key="run_check", disabled=not ready, width="stretch")
+        check_clicked = st.button("3. Check files", type="primary", key="run_check", disabled=not ready, width="stretch") and ready
         if preview or (check_clicked and (automatic_pending or cms_pending)):
             if automatic_pending:
                 preparations = detect_automatic_layout(database_uploads, file_uploads, database_sheets, file_sheets)

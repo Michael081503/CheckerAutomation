@@ -199,10 +199,7 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.choose_header("Database lookup column for endorsement.xlsx", "ACCOUNT_NUMBER")
         self.choose_header("File lookup column for maya.csv", "primary_key")
         self.assertFalse(self.app.multiselect)
-        self.assertEqual(self.app.dataframe[0].value.to_dict("records"), [
-            {"File column": "email", "Database column": "EMAIL_ADDRESS"},
-            {"File column": "name", "Database column": "NAME"},
-        ])
+        self.assertIn("email → EMAIL_ADDRESS\nname → NAME", [item.value for item in self.app.text])
 
         check = self.check_files()
         result = check.results[0]
@@ -268,9 +265,11 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
 
             self.app.radio(key="check_mode").set_value("Automatic").run()
             self.assertEqual(self.selectbox_for("master.xlsx").value, "Archive")
+            self.assertTrue(self.selectbox_for("master.xlsx").proto.set_value)
             self.assertIs(self.app.session_state["preparation"], prepared)
             self.app.radio(key="check_mode").set_value("Manual").run()
             self.assertEqual(self.selectbox_for("master.xlsx").value, "Active Accounts")
+            self.assertTrue(self.selectbox_for("master.xlsx").proto.set_value)
             self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
             detect.assert_not_called()
 

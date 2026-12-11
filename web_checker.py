@@ -14,7 +14,7 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Sequence
 
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
@@ -22,8 +22,10 @@ from checker import (
     find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, read_table, sheet_names, suggest_mappings,
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
+from cms_checker import CmsWorksheetError, check_cms_table, find_cms_table, read_cms_roster
 
-AUTO_DETECTION_VERSION = 34
+AUTO_DETECTION_VERSION = 35
+AUTOMATIC_OPTIONS = Options(mapped_fields=True, require_flow_stage=True, allow_missing_flow_stage=True)
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,7 @@ class UploadedSource:
     database_column: str = ""
     allow_unnamed_headers: bool = False
     match_any_field: bool = False
+    header_row: int | None = None
 
 
 @dataclass(frozen=True)
@@ -129,6 +132,13 @@ class PreparedCheck:
     database_table: Table | None = field(default=None, repr=False, compare=False)
 
 
+@dataclass(frozen=True)
+class PreparedCmsFile:
+    upload: Upload
+    sheet: str = ""
+    error: str = ""
+
+
 @dataclass
 class CheckRun:
     database: Source
@@ -136,6 +146,11 @@ class CheckRun:
     results: list[FileResult]
     report: bytes
     databases: tuple[Source, ...] = ()
+    cms_results: tuple[FileResult, ...] = ()
+
+    @property
+    def all_results(self) -> list[FileResult]:
+        return [*self.results, *self.cms_results]
 
     @property
     def matched_in_all(self) -> int:
@@ -166,13 +181,49 @@ def _write_upload(directory: Path, upload: Upload) -> Path:
     return path
 
 
-def inspect_upload(upload: Upload, sheet: str | None = None, *, has_headers: bool = True) -> Inspection:
+def upload_sheets(upload: Upload) -> tuple[str, ...]:
+    with tempfile.TemporaryDirectory(prefix="chcode_inspect_") as folder:
+        return tuple(sheet_names(_write_upload(Path(folder), upload)))
+
+
+def inspect_upload(upload: Upload, sheet: str | None = None, *, has_headers: bool = True,
+                   header_row: int | None = None) -> Inspection:
     with tempfile.TemporaryDirectory(prefix="chcode_inspect_") as folder:
         path = _write_upload(Path(folder), upload)
-        names = sheet_names(path)
-        table = read_table(path, sheet or names[0], headers_only=True, has_headers=has_headers)
-        column = match_column(table.headers)
+        with open_table_reader(path) as (names, read):
+            table = read(sheet or names[0], headers_only=True, has_headers=has_headers,
+                         allow_unnamed_headers=header_row is not None, header_row=header_row)
+        column = match_column(table.headers) if header_row is None else ""
         return Inspection(tuple(names), table.sheet, tuple(table.headers), column, table.header_row, has_headers)
+
+
+def saved_cms_reference() -> Upload | None:
+    path = Path(__file__).with_name("cms_agent_reference.enc")
+    if path.is_file():
+        return Upload("CMS agent reference.xlsx", path.read_bytes())
+    return None
+
+
+def prepare_cms_files(files: list[Upload], *,
+                      file_sheets: Sequence[str | None] | None = None) -> tuple[PreparedCmsFile, ...]:
+    if not files:
+        return ()
+    prepared = []
+    sheets = file_sheets if file_sheets is not None else (None,) * len(files)
+    with tempfile.TemporaryDirectory(prefix="cms_detect_") as folder:
+        for index, (upload, sheet) in enumerate(zip(files, sheets, strict=True)):
+            if excel_password_required(upload):
+                continue
+            try:
+                path = _write_upload(Path(folder) / str(index), upload)
+                table = find_cms_table(path, sheet)
+                if table is not None:
+                    prepared.append(PreparedCmsFile(upload, table.sheet))
+            except CmsWorksheetError as error:
+                prepared.append(PreparedCmsFile(upload, error=str(error)))
+            except Exception:
+                continue
+    return tuple(prepared)
 
 
 def _key_column(table: Table, database_keys: set[str], database_headers=()) -> tuple[str, str]:
@@ -239,27 +290,30 @@ def _key_column(table: Table, database_keys: set[str], database_headers=()) -> t
 
 def _detect_file_table(path: Path, sheet: str, database: Table,
                        database_keys: set[str]) -> tuple[Table, bool]:
-    """Inspect both readings so an actual first data row is never discarded."""
+    """Read raw rows when the first row could be data instead of headers."""
+    known_headers = {name.casefold() for name in database.headers} | set(CHCODE_ALIASES) | {
+        "flow_stage", "email", "cc", "bcc",
+        "name", "chname", "accountnumber", "financingnumber", "formatted mobile",
+        "lastname", "producttype", "product_type", "chname_format", "ob_at_endorsement",
+    }
     headered = raw = None
     header_error = raw_error = ""
     try:
         headered = read_table(path, sheet)
     except ValueError as error:
         header_error = str(error)
+    if headered is not None:
+        key = match_column(headered.headers, database.headers)
+        recognized = sum(header.casefold() in known_headers or bool(phone_column([header]))
+                         for header in headered.headers)
+        if key and headered.header_row == 1 and recognized >= 2:
+            return headered, True
     try:
         raw = read_table(path, sheet, has_headers=False, allow_single_column=True)
     except ValueError as error:
         raw_error = str(error)
 
-    known_headers = {name.casefold() for name in database.headers} | set(CHCODE_ALIASES) | {
-        "flow_stage", "email", "cc", "bcc",
-        "name", "chname", "accountnumber", "financingnumber", "formatted mobile",
-        "lastname", "producttype", "product_type", "chname_format", "ob_at_endorsement",
-    }
     if headered is not None:
-        key = match_column(headered.headers, database.headers)
-        recognized = sum(header.casefold() in known_headers or bool(phone_column([header]))
-                         for header in headered.headers)
         first_key_matches = bool(raw and raw.rows and any(
             normalize(value, Options()) in database_keys for value in raw.rows[0][1]))
         if key:
@@ -291,7 +345,8 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
 
 
 def prepare_uploaded_check(database: Upload, files: list[Upload], *,
-                           database_sheet: str | None = None, retain_database: bool = False) -> PreparedCheck:
+                           database_sheet: str | None = None, file_sheets: Sequence[str | None] | None = None,
+                           retain_database: bool = False) -> PreparedCheck:
     """Detect layouts and optionally carry the parsed database into the upcoming check."""
     with tempfile.TemporaryDirectory(prefix="chcode_detect_") as folder, ExitStack() as readers:
         root = Path(folder)
@@ -372,15 +427,18 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
             return PreparedCheck(None, None, database_error=str(error), database_sheets=database_sheets)
 
         prepared = []
-        for index, upload in enumerate(files):
+        sheets = file_sheets if file_sheets is not None else (None,) * len(files)
+        for index, (upload, file_sheet) in enumerate(zip(files, sheets, strict=True)):
             try:
                 if excel_password_required(upload):
                     raise ValueError("Unlock this password-protected workbook to check it.")
                 path = _write_upload(root / "files" / str(index), upload)
                 names = tuple(sheet_names(path))
+                if file_sheet is not None and file_sheet not in names:
+                    raise ValueError(f"Worksheet '{file_sheet}' was not found in {upload.name}.")
                 candidates = []
                 errors = []
-                for sheet in names:
+                for sheet in (file_sheet,) if file_sheet is not None else names:
                     try:
                         try:
                             probe = read_table(path, sheet, headers_only=True)
@@ -418,12 +476,14 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                             if not has_headers and layout is None and len(target.headers) == 1:
                                 raise ValueError("No matching database identifier was found in Column A.")
                             candidates.append((target, has_headers, layout))
+                        if len(candidates) > 1:
+                            break
                     except ValueError as error:
                         errors.append(str(error))
                 if not candidates:
                     raise ValueError(errors[0] if errors else "No file data was found.")
                 if len(candidates) > 1:
-                    raise ValueError("Multiple worksheets contain file data. Upload a workbook with one data worksheet.")
+                    raise ValueError("Multiple worksheets contain file data. Select a worksheet or upload it as a separate workbook.")
                 target, has_headers, layout = candidates[0]
                 column, note = ((layout.file_key, layout.note) if layout else
                                 _key_column(target, database_keys, table.headers) if has_headers else (
@@ -470,36 +530,31 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                                                mapping_evidence=evidence))
             except Exception as error:
                 message = str(error)
-                source = UploadedSource(upload, "", "CHCODE", detection_error=message)
+                source = UploadedSource(upload, file_sheet or "", "CHCODE", detection_error=message)
                 prepared.append(PreparedUpload(source, error=message))
         return PreparedCheck(database_source, database_info, tuple(prepared), database_sheets=database_sheets,
                              database_table=table if retain_database and prepared else None)
 
 
 def run_prepared_check(prepared: PreparedCheck,
-                       progress: Callable[[int, int, FileResult], None] | None = None) -> CheckRun:
-    if prepared.database is None:
-        raise ValueError(prepared.database_error or "Upload a valid database first.")
-    return run_uploaded_checks([prepared.database], [[item.source for item in prepared.files]],
-                               Options(mapped_fields=True, require_flow_stage=True,
-                                       allow_missing_flow_stage=True), progress, database_tables=(prepared.database_table,))
+                       progress: Callable[[int, int, FileResult], None] | None = None, *,
+                       options: Options = AUTOMATIC_OPTIONS) -> CheckRun:
+    return run_prepared_checks([prepared], progress, options=options)
 
 
 def run_prepared_checks(prepared: list[PreparedCheck],
-                        progress: Callable[[int, int, FileResult], None] | None = None) -> CheckRun:
+                        progress: Callable[[int, int, FileResult], None] | None = None, *,
+                        cms_reference: Upload | None = None, cms_files: tuple[PreparedCmsFile, ...] = (),
+                        options: Options = AUTOMATIC_OPTIONS) -> CheckRun:
     """Check every uploaded file against every database; no database is a fallback."""
-    if not prepared:
+    if not prepared and not cms_files:
         raise ValueError("Upload at least one database.")
     for item in prepared:
         if item.database is None or item.database_error:
             raise ValueError(item.database_error or "Upload a valid database first.")
-    expected_files = [item.source.upload.fingerprint for item in prepared[0].files]
-    if any([item.source.upload.fingerprint for item in check.files] != expected_files for check in prepared):
-        raise ValueError("Each database must check the same files in the same order.")
     return run_uploaded_checks([item.database for item in prepared],
                                [[item.source for item in check.files] for check in prepared],
-                               Options(mapped_fields=True, require_flow_stage=True,
-                                       allow_missing_flow_stage=True), progress,
+                               options, progress, cms_reference=cms_reference, cms_files=cms_files,
                                database_tables=tuple(item.database_table for item in prepared))
 
 
@@ -509,7 +564,8 @@ def configuration_signature(database: UploadedSource, files: list[UploadedSource
                 "mappings": None if source.mappings is None else [asdict(item) for item in source.mappings],
                 "has_headers": source.has_headers, "detection_error": source.detection_error,
                 "database_column": source.database_column,
-                "allow_unnamed_headers": source.allow_unnamed_headers, "match_any_field": source.match_any_field}
+                "allow_unnamed_headers": source.allow_unnamed_headers, "match_any_field": source.match_any_field,
+                "header_row": source.header_row}
     configuration = {"database": describe(database), "files": [describe(source) for source in files], "options": asdict(options)}
     return hashlib.sha256(json.dumps(configuration, sort_keys=True).encode("utf-8")).hexdigest()
 
@@ -519,10 +575,45 @@ def run_uploaded_check(database: UploadedSource, files: list[UploadedSource], op
     return run_uploaded_checks([database], [files], options, progress)
 
 
+def _run_cms_files(root: Path, reference: Upload | None, files: tuple[PreparedCmsFile, ...],
+                   update: Callable[[int, int, FileResult], None]) -> tuple[Source, list[FileResult]]:
+    display_database = Source(Path("CMS agent reference.xlsx"), "", "CMS tag or agent full name")
+    roster = None
+    reference_error = "The CMS agent reference is unavailable."
+    if reference is not None:
+        if excel_password_required(reference):
+            reference_error = "Unlock the CMS agent reference to check this file."
+        else:
+            try:
+                roster = read_cms_roster(_write_upload(root / "reference", reference))
+                display_database = replace(roster.source, path=display_database.path)
+            except Exception as error:
+                reference_error = str(error)
+    results = []
+    for index, prepared_file in enumerate(files, 1):
+        source = Source(Path(clean_filename(prepared_file.upload.name)), prepared_file.sheet, "CMS")
+        try:
+            if prepared_file.error or roster is None:
+                raise ValueError(prepared_file.error or reference_error)
+            path = _write_upload(root / "files" / str(index), prepared_file.upload)
+            target = find_cms_table(path, prepared_file.sheet or None)
+            if target is None:
+                raise ValueError("The file no longer has a CMS header.")
+            result = check_cms_table(roster, target)
+            result.source = replace(result.source, path=source.path)
+        except Exception as error:
+            result = FileResult(source, [], [], error=str(error), comparison_mode="Uploaded rows")
+        result.database_source = display_database
+        results.append(result)
+        update(index, len(files), result)
+    return display_database, results
+
+
 def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[UploadedSource]], options: Options,
                         progress: Callable[[int, int, FileResult], None] | None = None, *,
+                        cms_reference: Upload | None = None, cms_files: tuple[PreparedCmsFile, ...] = (),
                         database_tables: tuple[Table | None, ...] | None = None) -> CheckRun:
-    if not databases or len(databases) != len(file_groups):
+    if len(databases) != len(file_groups) or (not databases and not cms_files):
         raise ValueError("Provide a file group for each database.")
     if any(not files for files in file_groups):
         raise ValueError("Upload at least one file to check.")
@@ -530,24 +621,26 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
         database_tables = (None,) * len(databases)
     if len(database_tables) != len(databases):
         raise ValueError("Provide one prepared table entry per database.")
-    expected_files = [item.upload.fingerprint for item in file_groups[0]]
-    if any([item.upload.fingerprint for item in files] != expected_files for files in file_groups):
-        raise ValueError("Each database must check the same files in the same order.")
+    if file_groups:
+        expected_files = [item.upload.fingerprint for item in file_groups[0]]
+        if any([item.upload.fingerprint for item in files] != expected_files for files in file_groups):
+            raise ValueError("Each database must check the same files in the same order.")
     with tempfile.TemporaryDirectory(prefix="chcode_check_") as folder:
         root = Path(folder)
         results = []
         displayed_databases = []
-        total = sum(len(files) for files in file_groups)
+        total = sum(len(files) for files in file_groups) + len(cms_files)
         for db_index, (database, files, table) in enumerate(zip(databases, file_groups, database_tables)):
             database_path = (Path(clean_filename(database.upload.name)) if table is not None else
                              _write_upload(root / "databases" / str(db_index), database.upload))
             database_source = Source(database_path,
                                      database.sheet, database.column, has_headers=database.has_headers,
-                                     allow_unnamed_headers=database.allow_unnamed_headers)
+                                     allow_unnamed_headers=database.allow_unnamed_headers,
+                                     header_row=database.header_row)
             sources = [Source(_write_upload(root / "files" / str(db_index) / str(index), source.upload),
                               source.sheet, source.column, source.mappings, source.has_headers,
                               source.detection_error, source.database_column, source.allow_unnamed_headers,
-                              source.match_any_field)
+                              source.match_any_field, source.header_row)
                        for index, source in enumerate(files)]
             offset = len(results)
 
@@ -562,7 +655,21 @@ def run_uploaded_checks(databases: list[UploadedSource], file_groups: list[list[
                 result.source = replace(result.source, path=Path(clean_filename(source.upload.name)))
                 result.database_source = displayed_database
             results.extend(batch)
+        cms_results = []
+        if cms_files:
+            offset = len(results)
+
+            def update_cms(index, _total, result):
+                if progress:
+                    progress(offset + index, total, result)
+
+            cms_database, cms_results = _run_cms_files(root / "cms", cms_reference, cms_files, update_cms)
+            if not displayed_databases:
+                displayed_databases.append(cms_database)
+                results, cms_results = cms_results, []
         report_path = root / "report" / "CHCODE_check_report.xlsx"
         report_path.parent.mkdir()
-        export_report(report_path, displayed_databases[0], options, results, databases=tuple(displayed_databases))
-        return CheckRun(displayed_databases[0], options, results, report_path.read_bytes(), tuple(displayed_databases))
+        export_report(report_path, displayed_databases[0], options, results, databases=tuple(displayed_databases),
+                      cms_results=cms_results)
+        return CheckRun(displayed_databases[0], options, results, report_path.read_bytes(), tuple(displayed_databases),
+                        tuple(cms_results))

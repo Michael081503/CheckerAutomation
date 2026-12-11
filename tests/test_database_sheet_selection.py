@@ -1,4 +1,4 @@
-"""Exercise worksheet selection for uploaded databases in Streamlit."""
+"""Exercise automatic and manual worksheet selection in Streamlit."""
 
 import io
 import unittest
@@ -91,6 +91,29 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertEqual([result.count("MATCHED") for result in check.results], [1, 0])
         self.assertEqual([result.count("NOT FOUND") for result in check.results], [0, 1])
 
+    def test_automatic_can_check_a_selected_campaign_worksheet(self):
+        self.databases = [BrowserFile(csv_upload("master.csv", [["CHCODE", "Name"], ["00123", "Alice Smith"]]))]
+        self.files = [BrowserFile(workbook_upload("campaign.xlsx", [
+            ("Current", [["Notes"], ["CHCODE", "Name"], ["00123", "Alice Smith"]]),
+            ("Archive", [["CHCODE", "Name"], ["999", "Other Name"]]),
+        ]))]
+        self.app.run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.selectbox_for("campaign.xlsx").options, ["Automatic", "Current", "Archive"])
+        item = self.app.session_state["preparation"][0].files[0]
+        self.assertIn("Select a worksheet", item.error)
+
+        self.select_worksheet("campaign.xlsx", "Current")
+        item = self.app.session_state["preparation"][0].files[0]
+        self.assertEqual((item.inspection.header_row, item.source.column), (2, "CHCODE"))
+        result = self.check_files().results[0]
+        self.assertEqual(result.source.sheet, "Current")
+        self.assertEqual(result.count("MATCHED"), 1)
+
+        self.select_worksheet("campaign.xlsx", "Archive")
+        self.assertNotIn("check_run", self.app.session_state)
+        self.assertEqual(self.check_files().results[0].count("NOT FOUND"), 1)
+
     def test_an_encrypted_database_offers_worksheets_after_unlock(self):
         password = "encrypted sheet test password"
         encrypted = encrypt_workbook(two_sheet_database("secure.xlsx"), password)
@@ -106,6 +129,68 @@ class DatabaseSheetSelectionTests(unittest.TestCase):
         self.assertEqual(self.selectbox_for("secure.xlsx").options, ["Automatic", "Active Accounts", "Archive"])
         self.select_worksheet("secure.xlsx", "Active Accounts")
         self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+
+    def choose_header(self, label, header):
+        box = next(box for box in self.app.selectbox if box.label == label)
+        self.assertIn(header, box.options)
+        box.select(header).run()
+        self.assertFalse(self.app.exception)
+
+    def test_manual_selects_both_sheets_and_allows_unfamiliar_headers(self):
+        self.databases = [BrowserFile(workbook_upload("master.xlsx", [
+            ("Index", [["Ignore this sheet"]]),
+            ("Accounts", [["Master export"], ["Reference", "Customer", None, "Customer"],
+                          ["001", "A", None, "North"], ["001", "B", None, "South"]]),
+        ]))]
+        self.files = [BrowserFile(workbook_upload("campaign.xlsx", [
+            ("East", [["Ticket", "Region", "FLOW_STAGE"], ["001", "South", "ONE"],
+                      ["001", "West", "TWO"], ["1", "North", "ONE"], ["", "North", "ONE"]]),
+            ("West", [["Other ID", "Mobile"], ["001", "09171234567"]]),
+        ]))]
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        self.assertTrue(self.app.button(key="run_check").disabled)
+        self.assertEqual(self.selectbox_for("campaign.xlsx").options, ["East", "West"])
+        self.select_worksheet("master.xlsx", "Accounts")
+        next(field for field in self.app.number_input if field.label == "Header row for master.xlsx").set_value(2).run()
+        self.choose_header("Database lookup column for master.xlsx", "Reference")
+        self.select_worksheet("campaign.xlsx", "East")
+        self.choose_header("File lookup column for campaign.xlsx", "Ticket")
+        self.app.multiselect[0].set_value(["Region"]).run()
+        self.assertTrue(self.app.button(key="run_check").disabled)
+        self.choose_header("Database column for Region", "Customer [2]")
+
+        check = self.check_files()
+        result = check.results[0]
+        self.assertEqual((result.source.sheet, result.database_source.sheet), ("East", "Accounts"))
+        self.assertEqual([row[:3] for row in result.records], [
+            (2, "MATCHED", "4"), (3, "DIFFERENT", "3"), (4, "NOT FOUND", ""), (5, "BLANK KEY", "")])
+        self.assertEqual(result.ignored_columns, ["FLOW_STAGE"])
+        with io.BytesIO(check.report) as report_data:
+            report = load_workbook(report_data, read_only=True)
+            try:
+                self.assertEqual(report["Summary"]["C9"].value, "East")
+                self.assertEqual(report["Mappings 001"]["B3"].value, "Customer [2]")
+            finally:
+                report.close()
+
+        self.select_worksheet("campaign.xlsx", "West")
+        self.assertNotIn("check_run", self.app.session_state)
+        self.assertTrue(self.app.button(key="run_check").disabled)
+        self.choose_header("File lookup column for campaign.xlsx", "Other ID")
+        self.assertEqual(self.check_files().results[0].count("MATCHED"), 1)
+
+    def test_manual_csv_uses_the_selected_header_row_and_lookup(self):
+        self.databases = [BrowserFile(csv_upload("master.csv", [["Reference", "Alt"], ["001", "XYZ"]]))]
+        self.files = [BrowserFile(csv_upload("campaign.csv", [["Report export"], ["Ref", "ID"], ["001", "unknown"]]))]
+        self.app.run().radio(key="check_mode").set_value("Manual").run()
+        next(field for field in self.app.number_input if field.label == "Header row for campaign.csv").set_value(2).run()
+        self.choose_header("Database lookup column for master.csv", "Reference")
+        self.choose_header("File lookup column for campaign.csv", "Ref")
+        self.assertEqual(self.check_files().results[0].records[0][:2], (3, "MATCHED"))
+
+        self.choose_header("File lookup column for campaign.csv", "ID")
+        self.assertNotIn("check_run", self.app.session_state)
+        self.assertEqual(self.check_files().results[0].records[0][:2], (3, "NOT FOUND"))
 
 
 if __name__ == "__main__":

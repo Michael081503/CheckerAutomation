@@ -19,6 +19,7 @@ class CloudStartupTests(unittest.TestCase):
 
             import auto_match
             import checker
+            import cms_checker
             import web_checker
             from streamlit.testing.v1 import AppTest
 
@@ -45,6 +46,8 @@ class CloudStartupTests(unittest.TestCase):
             # Streamlit can retain imported modules while rerunning a new entrypoint.
             if sys.argv[1] == "engine-and-adapter":
                 del checker.is_datagrid_pl_viber_blast
+            if sys.argv[1] == "adapter-only":
+                del cms_checker.find_cms_table
             if sys.argv[1] == "previous-comparison":
                 checker.COMPARISON_VERSION = 0
             if sys.argv[1] == "previous-endorsement":
@@ -113,6 +116,9 @@ class CloudStartupTests(unittest.TestCase):
                 web_checker.AUTO_DETECTION_VERSION = 25
             if sys.argv[1] == "previous-worksheet-selection":
                 web_checker.AUTO_DETECTION_VERSION = 26
+            if sys.argv[1] == "previous-cms-reference":
+                checker.COMPARISON_VERSION = 17
+                web_checker.AUTO_DETECTION_VERSION = 27
             if sys.argv[1] == "previous-sparse-matching":
                 web_checker.AUTO_DETECTION_VERSION = 28
                 auto_match.infer_layout = outdated_detector
@@ -128,6 +134,10 @@ class CloudStartupTests(unittest.TestCase):
                 checker.COMPARISON_VERSION = 20
                 web_checker.AUTO_DETECTION_VERSION = 31
                 del checker.open_table_reader
+            if sys.argv[1] == "previous-automatic-checker":
+                checker.COMPARISON_VERSION = 22
+                web_checker.AUTO_DETECTION_VERSION = 34
+                del web_checker.upload_sheets
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -139,8 +149,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 34
-                assert checker.COMPARISON_VERSION == 22
+                assert web_checker.AUTO_DETECTION_VERSION == 35
+                assert checker.COMPARISON_VERSION == 23
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
@@ -159,8 +169,9 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-balance-viber", "previous-discount-export", "previous-hsbc-sms-discount",
                             "previous-blank-database-keys", "previous-cimb", "previous-cimb-email",
                             "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
-                            "previous-worksheet-selection", "previous-sparse-matching",
-                            "previous-bpi-mapping", "previous-row-matching", "previous-value-matching")
+                            "previous-worksheet-selection", "previous-cms-reference", "previous-sparse-matching",
+                            "previous-bpi-mapping", "previous-row-matching", "previous-value-matching",
+                            "previous-automatic-checker")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

@@ -2,13 +2,27 @@
 
 A Streamlit app for validating rows in Excel or CSV files against one or more databases. Upload your databases and files, review the detected layout, and click **Check files**. Every file is checked independently against every database. The app automatically detects headers, finds the lookup column, compares supported fields, and provides one Excel report download. It supports SALAD master lists, PARKED and LEGACY assignment templates, unfamiliar exports with reliable account identifiers, CHCODE campaign files, HSBC mobile blasts, DataGrid email blasts, SALAD and PL endorsement email blasts, PL and SALAD Viber blasts, and files without headers. It is prepared for Streamlit Community Cloud.
 
-The interface uses a dark theme with compact upload panels, a teal check button, and results that expand when you need details. File setup is automatic; no advanced settings or column selections are needed.
+The interface uses a dark theme with compact upload panels, a teal check button, and results that expand when you need details. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and columns yourself.
+
+## Manual checks
+
+1. Choose **Manual** under **Check mode** and upload your databases and files to check.
+2. For each Excel upload, select its worksheet. CSV uploads use a single sheet. Set **Header row** if the column names start below row 1.
+3. Choose a **Database lookup column** and a **File lookup column** from the headers in their selected worksheets. The column names can differ.
+4. To check more than the lookup, open **Additional fields** for the file and database. Choose the file columns and pair each one with its database column.
+5. Select **Check files** and download the Excel report. Changing a selection clears the old report.
+
+Manual checks use the selected columns and compare lookup values as text. A row passes when the lookup and all additional fields match on the same database row. For saved CMS agent roster checks, use **Automatic**.
 
 Results use the full browser width, with more room for long filenames in **File overview** beside **Issues across files**. Tables use readable text at normal zoom and stack on smaller screens. Turn on **Screenshot view** next to the report download to hide uploads and detailed file cards and reduce the outer margins further. Turn it off to return to the full view; uploads, results, filters and the Excel report are preserved. The overview shows every file/database comparison and up to 12 issue entries, with source row numbers, lookup values and an explicit count when more issues are available in the report.
 
-After checking, setup and detection explanations disappear. The overview shows each difference on separate **Your file** and **Database** lines, with long values wrapping and empty values labeled **(blank)**. Multiple differences in a row are separated for easier review, and issues stack into labeled cards on small screens. Field names, mappings, skipped-row information and full differences remain available in the per-file details and Excel report. Replacing an upload clears the results and restores the detection summary.
+After an automatic check, the detection summary is hidden. The overview shows each difference on separate **Your file** and **Database** lines, with long values wrapping and empty values labeled **(blank)**. Multiple differences in a row are separated for easier review, and issues stack into labeled cards on small screens. Field names, mappings, skipped-row information and full differences remain available in the per-file details and Excel report. Replacing an upload or selecting a different worksheet clears the results and restores the detection summary.
 
 When an Excel database or blast (`.xlsx` or `.xlsm`) requires a password to open, a password field appears below the uploads. Enter the password and select **Unlock file**. An incorrect password clears the field so you can try again. An unlocked workbook is available for the current session while it remains uploaded. The checker discards the password after each attempt.
+
+## CMS tagging agents
+
+When a saved CMS agent reference is configured and a blast has a `CMS` header, the app prompts you to unlock the reference. Enter the reference password and select **Unlock file**, then **Check files**. The checker accepts the roster's CMS tag or full agent name and includes the resolved full name in the Excel report. It reports unmatched values as **NOT FOUND** and empty values as **BLANK KEY**. You can run CMS checks without uploading an account database. When you upload an account database, the CMS comparison appears alongside its results.
 
 ## CIMB email files and masterfiles
 
@@ -248,7 +262,7 @@ Uploaded data is processed on the app server. Each browser session keeps its own
 
 1. Add one or more database `.xlsx`, `.xlsm`, or `.csv` files in **Add your databases**.
 2. Add multiple files in **Add files to check**. Excel and CSV files can be mixed, including files with and without headers.
-3. For each database workbook with multiple sheets, choose the tab in **Worksheet for [filename]** or leave **Automatic** selected. Review the detection summary for the worksheet, header row, lookup column, and status. The database needs a `CHCODE`, `primary_key`, or `indexone_uid` header, supported DataGrid or endorsement headers, or an account identifier with unique populated values for automatic inference.
+3. For each workbook with multiple sheets, choose the tab in **Worksheet for [filename]** or leave **Automatic** selected. If more than one tab can be checked, choose the tab you want. The checker detects headers and lookup columns on the selected tab. Review the detection summary before running the check. The database needs a `CHCODE`, `primary_key`, or `indexone_uid` header, supported DataGrid or endorsement headers, or an account identifier with unique populated values for automatic inference.
 4. Click **Check files** to compare your uploaded rows against every database; smaller campaign subsets are supported.
 5. Read the compact results, then expand a file to see its **Issues**, **Rows**, or **Fields checked**. Row previews default to entries needing review when issues exist.
 6. Click **Download Excel report** for every original row, changed value, and field mapping.

@@ -11,6 +11,7 @@ streamlit_app.py
 web_checker.py
 checker.py
 auto_match.py
+cms_checker.py
 requirements.txt
 .gitignore
 README.md
@@ -19,7 +20,7 @@ DEPLOYMENT.md
     config.toml
 ```
 
-Every deployment bundle, including `artifacts/streamlit-cloud-ready.zip` if provided, must contain `auto_match.py` alongside the other Python files above. `web_checker.py` imports it at startup. Extract a ZIP before adding its files to GitHub; Streamlit deploys from the repository, not directly from the ZIP. Local desktop files and tests are optional for deployment.
+Every deployment bundle, including `artifacts/streamlit-cloud-ready.zip` if provided, must contain `auto_match.py` and `cms_checker.py` alongside the other Python files above. `web_checker.py` imports them at startup. Extract a ZIP before adding its files to GitHub; Streamlit deploys from the repository, not directly from the ZIP. Local desktop files and tests are optional for deployment.
 
 | File | Purpose |
 | --- | --- |
@@ -27,10 +28,13 @@ Every deployment bundle, including `artifacts/streamlit-cloud-ready.zip` if prov
 | `web_checker.py` | Session upload adapter and automatic worksheet/layout preparation |
 | `checker.py` | Excel/CSV reading, same-record comparison, and Excel report generation |
 | `auto_match.py` | PARKED/LEGACY assignment mappings and conservative inference for unfamiliar exports |
+| `cms_checker.py` | CMS tag and full-name matching for blasts with a `CMS` header |
 | `requirements.txt` | Pinned Streamlit, openpyxl, and Excel password support dependencies |
 | `.streamlit/config.toml` | Theme and per-file upload limit |
 
 Upload actual database and campaign files through the app. They are not required in GitHub. The `.gitignore` excludes Excel and CSV data, generated reports, temporary upload folders, and `.streamlit/secrets.toml`.
+
+To enable CMS checks, provision `cms_agent_reference.enc` alongside the app files in an environment approved to store the encrypted agent roster. Keep the reference password in private storage. The app prompts for it when an uploaded blast has a `CMS` header and keeps the unlocked reference in the current session.
 
 ## PARKED, LEGACY, and new layouts
 
@@ -67,13 +71,13 @@ For local command-line checks with the same browser behavior, run:
 5. In **Advanced settings**, choose **Python 3.13**, matching the version used for local verification. No secrets or system packages are required by this app.
 6. Select **Deploy**. Community Cloud installs `requirements.txt` and starts the app.
 
-These repository, entrypoint, and Python-version settings follow Streamlit's [official deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy). The pinned Streamlit version is `1.54.0`; openpyxl is `3.1.5`.
+These repository, entrypoint, and Python-version settings follow Streamlit's [official deployment guide](https://docs.streamlit.io/deploy/streamlit-community-cloud/deploy-your-app/deploy). See `requirements.txt` for the pinned package versions.
 
 ## Recover after a source update
 
 Rows with blank database lookup values are automatically excluded. This includes DataGrid `Old I.C.` rows, without dropping accounts just because email or another non-key field is blank. The results show the skipped count, and the Excel report lists each excluded database source row. Campaign rows with blank or unknown keys remain row issues. Update `checker.py`, `auto_match.py`, `web_checker.py` and `streamlit_app.py` together; cached modules and upload detection are refreshed for this behavior.
 
-For CIMB, SALAD email, PARKED/LEGACY or unfamiliar-layout support, update all four Python modules together: `streamlit_app.py`, `web_checker.py`, `checker.py`, and `auto_match.py`. A missing `auto_match.py` causes an import error before the upload screen opens. This release uses comparison version 17 and automatic-detection version 27. Re-upload the file pair after the update so old session results are cleared.
+Deploy `streamlit_app.py`, `web_checker.py`, `checker.py`, `auto_match.py`, and `cms_checker.py` together so the upload adapter and comparison rules use the same release. Re-upload the file pair after the update so old session results are cleared.
 
 With **Automatic** selected, CIMB masterfiles use the `ACTIVE` worksheet when its account, email, name and placement headers are present. When all account keys are available, the campaign's `primary_key`, `email`, `name` and `PRODUCT` are compared with `LOAN ACCOUNT NO.`, `EMAIL ADDRESS`, `CUST_NAME` and `PLACEMENT` on one database row. A blank, scientific-notation or unknown account key selects email mode for the whole file: email, name and product must match the same database row, and account numbers are **NOT CHECKED**. Shared emails never establish a unique account. The app shows this scope above the results, and the report records the three checked fields and original account values. Other layouts and explicit account checks retain their account-based rules. See [CIMB checking in the README](README.md#cimb-email-files-and-masterfiles).
 
@@ -87,11 +91,13 @@ If Cloud still reports `cannot import name 'is_datagrid_pl_viber_blast'`, verify
 
 ## Use the deployed app
 
-1. Upload the database under **Add your database**.
+1. Upload the database under **Add your databases**.
 2. Upload multiple CSV or Excel files under **Add files to check**. Files with and without headers can be mixed. For the MSB or CBS PL email blast, upload the corresponding `DataGrid.xlsx` snapshot as the database; for the CBS APD email blast, upload `DataGrid (1).xlsx`.
-3. Choose a worksheet for each database workbook with multiple sheets, or leave **Automatic** selected. The detection summary shows each file's worksheet, header row, lookup column, and status. Expand detected field evidence for inferred layouts. The database must contain `CHCODE`, `primary_key`, or `indexone_uid`, the recognized CIMB, DataGrid or SBF endorsement headers described below, or an account identifier with unique populated values for automatic inference.
-4. Select **Check files**. The app compares uploaded rows against the database and automatically maps the supported HSBC or DataGrid fields. Campaign subsets are supported.
+3. Leave **Check mode** on **Automatic** to detect lookup columns and mappings. For any database or file with multiple sheets, choose a worksheet or leave its dropdown on **Automatic**. The detection summary shows each file's worksheet, header row, lookup column, and status. Expand detected field evidence for inferred layouts.
+4. Select **Check files**. The app compares uploaded rows against the database and maps supported fields in Automatic mode. Campaign subsets are supported.
 5. Read the compact pass/review results. Expand an individual file for its issues, row preview, or field coverage, then download the Excel report.
+
+Choose **Manual** to pick the worksheet, header row and lookup column for each upload. Open **Additional fields** to choose other file columns and pair them with database columns. Every mapped value must match on the same database row. See the [manual check instructions](README.md#manual-checks).
 
 Headers, lookup columns, and supported field mappings are detected automatically. Uploaded headers named `CHCODE`, `primary_key`, or `indexone_uid` can contain CHCODE, at any column position; keep the original header names. `FLOW_STAGE` identifies the file type, such as `NO_REPLY`, and is not compared to a database column. The database does not need a `FLOW_STAGE` header. Files with a detected lookup header and files without headers use their filenames when a stage is absent. A present stage must contain one consistent, nonblank value. **EXACT MATCH** means every uploaded row matches its database record across the mapped fields and its stage is valid. Files checked without a stage show **MAPPED ROWS MATCH** when all mapped values match. Other unmapped campaign fields are listed in the expanded field coverage and report.
 

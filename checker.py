@@ -10,14 +10,14 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
-from itertools import chain
+from itertools import chain, islice
 from pathlib import Path
 from typing import Callable, Iterable
 
 from openpyxl import Workbook, load_workbook
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 22
+COMPARISON_VERSION = 23
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -56,6 +56,7 @@ class Source:
     database_column: str = ""
     allow_unnamed_headers: bool = False
     match_any_field: bool = False
+    header_row: int | None = None
 
 
 @dataclass(frozen=True)
@@ -65,6 +66,7 @@ class Options:
     mapped_fields: bool = False
     require_flow_stage: bool = False
     allow_missing_flow_stage: bool = False
+    manual: bool = False
 
 
 @dataclass
@@ -90,6 +92,7 @@ class FileResult:
     database_source: Source | None = None
     skipped_database_rows: list[int] = field(default_factory=list)
     validation_notes: list[str] = field(default_factory=list)
+    cms_agent_names: dict[int, str] | None = None
     match_any_field: bool = False
 
     @property
@@ -472,10 +475,17 @@ def _is_datagrid_total(headers: list[str], records: list[tuple[int, tuple]]) -> 
 
 def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
            headers_only: bool = False, allow_unnamed_headers: bool = False,
-           allow_single_column: bool = False, selected_headers: set[str] | None = None) -> Table:
+           allow_single_column: bool = False, selected_headers: set[str] | None = None,
+           header_row: int | None = None) -> Table:
     iterator = iter(rows)
+    if header_row is not None:
+        if header_row < 1 or not has_headers:
+            raise ValueError("Choose a positive header row number for a file with headers.")
+        iterator = islice(iterator, header_row - 1, None)
     first = next(iterator, None)
     if first is None:
+        if header_row is not None:
+            raise ValueError(f"{path.name}: header row {header_row} is outside the selected sheet.")
         raise ValueError(f"{path.name}: the selected sheet is empty.")
     if not has_headers:
         records = []
@@ -496,8 +506,9 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
                      [] if headers_only else
                      [(number, values + (None,) * (width - len(values))) for number, values in records],
                      header_row=None)
-    header_row = 1
-    if not _has_supported_header(first):
+    explicit_header = header_row is not None
+    header_row = header_row or 1
+    if not explicit_header and not _has_supported_header(first):
         preamble = []
         for number, values in enumerate(iterator, 2):
             if _has_supported_header(values):
@@ -519,7 +530,7 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
         # Infer only visible column labels, never values or column positions.
         # Buffering also gives headers-only inspection the same actual width as
         # the eventual check when trailing unnamed columns contain data.
-        buffered = [tuple(values) for values in iterator]
+        buffered = [] if headers_only and explicit_header else [tuple(values) for values in iterator]
         width = max(len(headers), declared_width)
         for values in buffered:
             width = max(width, next((index + 1 for index in range(len(values) - 1, -1, -1)
@@ -559,14 +570,14 @@ def _table(path: Path, sheet: str, rows: Iterable, *, has_headers: bool = True,
             records.append((number, row))
     if selected_headers is not None:
         headers = [headers[index] for index in positions]
-    if _is_datagrid_total(headers, records):
+    if not explicit_header and _is_datagrid_total(headers, records):
         records.pop()
     return Table(path, sheet, headers, records, header_row=header_row)
 
 
 def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = False,
                has_headers: bool = True, allow_unnamed_headers: bool = False,
-               allow_single_column: bool = False) -> Table:
+               allow_single_column: bool = False, header_row: int | None = None) -> Table:
     path = Path(path)
     _validate(path)
     if path.suffix.lower() == ".csv":
@@ -574,13 +585,19 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
             contents = path.read_text(encoding="utf-8-sig")
         except UnicodeDecodeError:
             contents = path.read_text(encoding="cp1252")
+        import io
+        sample = contents[:65536]
+        if header_row is not None and header_row > 1:
+            stream = io.StringIO(contents, newline="")
+            for _ in islice(stream, header_row - 1):
+                pass
+            sample = stream.read(65536)
         try:
-            dialect = csv.Sniffer().sniff(contents[:65536], delimiters=",;\t|")
+            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
         except csv.Error:
             dialect = csv.excel
-        import io
         delimiter = dialect.delimiter
-        if has_headers:
+        if has_headers and header_row is None:
             # Preambles with different row widths can defeat Sniffer. Recover
             # the delimiter using a supported header, including later rows.
             candidates = [delimiter, *(value for value in ",;\t|" if value != delimiter)]
@@ -596,10 +613,12 @@ def read_table(path: Path, sheet: str | None = None, *, headers_only: bool = Fal
         reader = csv.reader(io.StringIO(contents, newline=""), dialect, delimiter=delimiter,
                             quotechar='"', doublequote=True)
         return _table(path, "CSV", reader, has_headers=has_headers, headers_only=headers_only,
-                      allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
+                      allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column,
+                      header_row=header_row)
     with path.open("rb") as source, closing(load_workbook(source, read_only=True, data_only=True)) as book:
         return _read_excel_table(book, path, sheet, has_headers=has_headers, headers_only=headers_only,
-                                 allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column)
+                                 allow_unnamed_headers=allow_unnamed_headers, allow_single_column=allow_single_column,
+                                 header_row=header_row)
 
 
 def _read_excel_table(book, path: Path, sheet: str | None, **options) -> Table:
@@ -876,7 +895,8 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     result.mappings = mappings
     result.ignored_columns = [name for name in target.headers if name not in {item.file_column for item in mappings}
                               and name != result.flow_stage_column]
-    cimb = is_cimb_database(table.headers) and is_cimb_email_blast(target.headers)
+    profile_headers = [] if options.manual else target.headers
+    cimb = is_cimb_database(table.headers) and is_cimb_email_blast(profile_headers)
     cimb_key_position = target.headers.index(find_header(target.headers, "primary_key")) if cimb else None
     cimb_email_check = (cimb and source.column.casefold() == "email" and database.column.casefold() == "email address"
                         and not any(item.file_column.casefold() == "primary_key" for item in mappings))
@@ -909,13 +929,13 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                                                "No confirmed CIMB masterfile mapping; not used to establish customer identity"
                                                if name.casefold() == "indexone_uid" else
                                                "No confirmed CIMB masterfile mapping")
-    if is_hsbc_sms_discount_blast(target.headers):
+    if is_hsbc_sms_discount_blast(profile_headers):
         for name in result.ignored_columns:
             if name.casefold() == "discount":
                 result.unchecked_reasons[name] = "Discount offer; no confirmed database field or approved calculation rule"
             elif name.casefold().startswith("unnamed column "):
                 result.unchecked_reasons[name] = "Unnamed source column; no confirmed database mapping; original loaded value retained"
-    if is_bpi_xdays_email_pair(target.headers, table.headers):
+    if is_bpi_xdays_email_pair(profile_headers, table.headers):
         reasons = {
             "classification": "Campaign segment label; database CLASSIFICATION stores the account classification",
             "duedate": "Campaign date; database DUE DATE stores a numeric day",
@@ -926,7 +946,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
         for name in result.ignored_columns:
             if name.casefold() in reasons:
                 result.unchecked_reasons[name] = reasons[name.casefold()]
-    if is_datagrid_balance_viber_blast(target.headers):
+    if is_datagrid_balance_viber_blast(profile_headers):
         for name in result.ignored_columns:
             if name.casefold() in {"monthly", "terms", "promo"}:
                 result.unchecked_reasons[name] = "Campaign offer; no confirmed database mapping or calculation rule"
@@ -934,7 +954,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                 result.unchecked_reasons[name] = "Staff assignment or template field; customer name is checked using FullName"
             elif name.casefold() == "level":
                 result.unchecked_reasons[name] = "Campaign level; no confirmed database mapping or calculation rule in this DataGrid export"
-    if is_datagrid_pair(target.headers, table.headers, source.column, database.column) and is_datagrid_salad_email_blast(target.headers):
+    if is_datagrid_pair(profile_headers, table.headers, source.column, database.column) and is_datagrid_salad_email_blast(profile_headers):
         for name in result.ignored_columns:
             if name.casefold() in {"criteria", "monthly1", "monthly2", "monthly3", "amount1", "amount2", "amount3"}:
                 result.unchecked_reasons[name] = "Campaign criteria or payment offer; no confirmed database mapping"
@@ -947,12 +967,12 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     last_name_fields = ({item.file_column for item in mappings if item.comparison == "Text"
                          and re.sub(r"[^a-z0-9]", "", item.database_column.casefold()) == "lastname"
                          and item.file_column != source.column}
-                        if is_hsbc_mobile_pair(target.headers, table.headers, source.column, database.column) else set())
+                        if is_hsbc_mobile_pair(profile_headers, table.headers, source.column, database.column) else set())
     name_positions = {index for index, (_, _, item) in enumerate(positions)
                       if item.comparison == "Text" and item.file_column in customer_name_fields
                       and item.file_column != source.column}
     maya_name_mapping = None
-    if is_maya_email_pair(target.headers, table.headers):
+    if is_maya_email_pair(profile_headers, table.headers):
         maya_name_mapping = next((item for item in mappings if _is_maya_campaign_name(item)), None)
         if maya_name_mapping is not None:
             maya_surname_position = table.headers.index(find_header(table.headers, "LAST_NAME"))
@@ -972,10 +992,10 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     key_position = target.headers.index(source.column)
     key_mapping = next(item for item in mappings if item.file_column == source.column
                        and item.database_column == database.column)
-    required_phone = (phone_column(target.headers) if (
+    required_phone = (phone_column(profile_headers) if (
         options.allow_missing_flow_stage and source.has_headers and not find_header(target.headers, "FLOW_STAGE")
-        or is_datagrid_pl_viber_pair(target.headers, table.headers, source.column, database.column)
-        or is_hsbc_sms_discount_blast(target.headers)) else "")
+        or is_datagrid_pl_viber_pair(profile_headers, table.headers, source.column, database.column)
+        or is_hsbc_sms_discount_blast(profile_headers)) else "")
     if source.database_column and required_phone and all(item.file_column != required_phone for item in mappings):
         required_phone = ""
     phone_position = target.headers.index(required_phone) if required_phone else None
@@ -1076,7 +1096,8 @@ def check_files(database: Source, files: list[Source], options: Options,
     if not database.has_headers:
         raise ValueError("The database must have a header row containing CHCODE or the supported DataGrid fields.")
     table = database_table if database_table is not None else read_table(
-        database.path, database.sheet, allow_unnamed_headers=database.allow_unnamed_headers)
+        database.path, database.sheet, allow_unnamed_headers=database.allow_unnamed_headers,
+        header_row=database.header_row)
     if database.column not in table.headers:
         raise ValueError(f"Database column '{database.column}' no longer exists.")
     comparison_headers = [name for name in table.headers if not (options.require_flow_stage and name.casefold() == "flow_stage")]
@@ -1101,7 +1122,7 @@ def check_files(database: Source, files: list[Source], options: Options,
     results = []
     viber_lookups = {}
     pl_viber_lookup = None
-    inferred_lookups = {}
+    inferred_lookups = {(database.column, "Text"): lookup} if options.manual else {}
     skipped_by_lookup = {}
     for index, source in enumerate(files, 1):
         if cancelled():
@@ -1117,13 +1138,15 @@ def check_files(database: Source, files: list[Source], options: Options,
                 raise ValueError("Headerless files support uploaded-row checks only. Choose Validate uploaded rows.")
             target = read_table(source.path, source.sheet, has_headers=source.has_headers,
                                 allow_unnamed_headers=source.allow_unnamed_headers,
-                                allow_single_column=not source.has_headers and source.column == "Column A")
+                                allow_single_column=not source.has_headers and source.column == "Column A",
+                                header_row=source.header_row)
             result.headers = target.headers
             if source.column not in target.headers:
                 raise ValueError(f"Match column '{source.column}' no longer exists.")
             comparison_database, comparison_lookup = database, lookup
             cimb_master_fields = _header_names(table.headers) & {"loan account no.", "cust_name", "placement"}
-            if (options.mapped_fields and is_cimb_email_blast(target.headers) and len(cimb_master_fields) >= 2
+            if (options.mapped_fields and not options.manual
+                    and is_cimb_email_blast(target.headers) and len(cimb_master_fields) >= 2
                     and not is_cimb_database(table.headers)):
                 raise ValueError("CIMB email checks require LOAN ACCOUNT NO., EMAIL ADDRESS, CUST_NAME and PLACEMENT in the database.")
             if (options.mapped_fields and not source.database_column
@@ -1332,7 +1355,7 @@ def check_files(database: Source, files: list[Source], options: Options,
 
 
 def export_report(path: Path, database: Source, options: Options, results: list[FileResult],
-                  *, databases: tuple[Source, ...] = ()) -> None:
+                  *, databases: tuple[Source, ...] = (), cms_results: Iterable[FileResult] = ()) -> None:
     from openpyxl.cell import WriteOnlyCell
 
     book = Workbook(write_only=True)
@@ -1359,7 +1382,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                      "Scope", "Fields checked", "Unchecked file columns", "Mappings sheet",
                      "FLOW_STAGE", "File identifier column", "Database match column", "Database", "Database sheet",
                      "Skipped database rows", "Skipped database rows sheet", "Check notes"])
-    for index, result in enumerate(results, 1):
+    for index, result in enumerate(chain(results, cms_results), 1):
         row_database = result.database_source or database
         name = f"File {index:03d}"
         append(summary, [result.source.path.name, str(result.source.path), result.source.sheet,
@@ -1382,9 +1405,12 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                 append(skipped, [number, result.database_match_column or row_database.column, "Blank lookup value; excluded from comparison"])
         detail = book.create_sheet(name)
         detail.freeze_panes = "D2"
-        append(detail, ["Source row", "Result", "Database row(s)", *result.headers])
+        resolved_cms = result.cms_agent_names is not None
+        append(detail, ["Source row", "Result", "Database row(s)", *result.headers,
+                        *(["Matched CMS agent full name"] if resolved_cms else [])])
         for number, status, matches, values in result.records:
-            append(detail, [number, status, matches, *values])
+            append(detail, [number, status, matches, *values,
+                            *([result.cms_agent_names.get(number, "")] if resolved_cms else [])])
         if result.error:
             append(detail, ["ERROR", result.error])
         differences = book.create_sheet(f"Differences {index:03d}")
@@ -1393,7 +1419,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
         for difference in result.differences:
             append(differences, difference)
         differences.auto_filter.ref = f"A1:E{len(result.differences) + 1}"
-        if is_cimb_database(result.database_headers) and is_cimb_email_blast(result.headers):
+        if not options.manual and is_cimb_database(result.database_headers) and is_cimb_email_blast(result.headers):
             field_issues = book.create_sheet(f"Field issues {index:03d}")
             append(field_issues, ["File column", "Database column", "Rows with differences"])
             for item in result.mappings:
@@ -1405,6 +1431,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
             mapping_sheet.freeze_panes = "A2"
             append(mapping_sheet, ["File column", "Database column", "Comparison", "Coverage", "Rule"])
             mapped = {item.file_column: item for item in result.mappings}
+            profile_headers = [] if options.manual else result.headers
             for header in result.headers:
                 item = mapped.get(header)
                 if header == result.flow_stage_column:
@@ -1413,7 +1440,7 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                                            f"Labels the file; row data is compared against database records by {lookup_column}"])
                 elif item is None:
                     rule = result.unchecked_reasons.get(header, "No database mapping selected")
-                    if is_salad_endo_pair(result.headers, result.database_headers,
+                    if is_salad_endo_pair(profile_headers, result.database_headers,
                                           result.source.column, result.database_match_column):
                         if header.casefold() == "agentcode":
                             rule = "Staff assignments are not compared with Collector; only account number, name and email are checked"
@@ -1424,17 +1451,17 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                     rule = {"Text": "Uses case and space options", "Number": "Numeric equality; commas ignored",
                             "Product": "Credit Card = CARDS; Personal Loan = LOAN",
                             "Phone": "Matches the phone number for the same CHCODE; Philippine mobile formats +639 / 639 / 09 / 9 are equivalent; other values use text comparison"}[item.comparison]
-                    if is_salad_endo_pair(result.headers, result.database_headers,
+                    if is_salad_endo_pair(profile_headers, result.database_headers,
                                           result.source.column, result.database_match_column):
                         rule = ("Finds database rows by accountnumber = caseAccountNo; all mapped fields must match the same row"
                                 if header == result.source.column else
                                 "Compares the value on the same caseAccountNo record; uses case and space options")
                     if item.comparison == "Phone" and item.file_column == result.source.column:
                         rule = "Finds database rows by phone; all mapped fields must match the same row. Philippine mobile formats +639 / 639 / 09 / 9 are equivalent; other values use text comparison"
-                    if is_datagrid_balance_viber_pair(result.headers, result.database_headers,
+                    if is_datagrid_balance_viber_pair(profile_headers, result.database_headers,
                                                       result.source.column, result.database_match_column):
                         rule += "; all checked values must match the same database row"
-                    if is_datagrid_pl_viber_pair(result.headers, result.database_headers,
+                    if is_datagrid_pl_viber_pair(profile_headers, result.database_headers,
                                                  result.source.column, result.database_match_column):
                         if item.file_column == result.source.column:
                             rule = "Finds database rows by Debtor ID; all mapped fields must match the same row"
@@ -1458,18 +1485,18 @@ def export_report(path: Path, database: Source, options: Options, results: list[
                                                           and is_customer_name_column(item.file_column))):
                         rule += "; question marks are ignored in customer names"
                         rule += "; replacement character U+FFFD matches only a corresponding Ñ/ñ; other letters must match"
-                    if is_cimb_database(result.database_headers) and is_cimb_email_blast(result.headers):
+                    if is_cimb_database(result.database_headers) and is_cimb_email_blast(profile_headers):
                         if header.casefold() == "primary_key":
                             rule = "Full loan account number must match exactly; scientific notation never passes; rounded digits cannot be recovered"
                         elif header.casefold() == "product":
                             rule = "PERSONAL LOAN = PLOAN CO / PLOAN PCO; LAZPAY = LAZPAY CO / LAZPAY PCO; other values require text equality"
                         rule += f"; all {len(result.mappings)} checked fields must match the same database record"
                     if (_is_maya_campaign_name(item)
-                            and is_maya_email_pair(result.headers, result.database_headers)):
+                            and is_maya_email_pair(profile_headers, result.database_headers)):
                         rule = "Checks the first initial from NAME and the full LAST_NAME on the same account using the case and space options"
                     if (item.comparison == "Text" and item.file_column != result.source.column
                             and re.sub(r"[^a-z0-9]", "", item.database_column.casefold()) == "lastname"
-                            and is_hsbc_mobile_pair(result.headers, result.database_headers,
+                            and is_hsbc_mobile_pair(profile_headers, result.database_headers,
                                                     result.source.column, result.database_match_column)):
                         rule += "; leading Mr./Ms., Mr. and Ms. titles are ignored; surname and suffixes remain checked on the same CHCODE"
                     append(mapping_sheet, [header, item.database_column, item.comparison, "CHECKED", rule])

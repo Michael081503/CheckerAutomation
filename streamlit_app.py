@@ -16,23 +16,26 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 22)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 23)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 34:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 35:
     importlib.invalidate_caches()
     import auto_match as _auto_match
+    import cms_checker as _cms_checker
     importlib.reload(_auto_match)
+    importlib.reload(_cms_checker)
     importlib.reload(_web_checker)
 
-from checker import Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column
-from web_checker import (AUTO_DETECTION_VERSION, Upload, WorkbookUnlockError, configuration_signature,
-                         excel_password_required, prepare_uploaded_check, run_prepared_check, run_prepared_checks,
-                         unlock_excel_upload)
+from checker import ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column
+from web_checker import (AUTOMATIC_OPTIONS, AUTO_DETECTION_VERSION, PreparedCheck, PreparedUpload, Upload,
+                         UploadedSource, WorkbookUnlockError, configuration_signature, excel_password_required,
+                         inspect_upload, prepare_cms_files, prepare_uploaded_check, run_prepared_check,
+                         run_prepared_checks, saved_cms_reference, unlock_excel_upload, upload_sheets)
 
 PREVIEW_LIMIT = 500
 PASSED = {"EXACT MATCH", "MAPPED ROWS MATCH", "SAME ROWS"}
@@ -173,10 +176,10 @@ def result_overview_html(run, issue_limit=12):
     """A compact, escaped overview of every comparison and the first row issues."""
     multiple_databases = len(run.databases) > 1
     files, issues = [], []
-    for index, result in enumerate(run.results, 1):
+    for index, result in enumerate(run.all_results, 1):
         database = result.database_source or run.database
         file_name = escape(result.source.path.name)
-        if multiple_databases:
+        if multiple_databases or index > len(run.results):
             file_name = f"<small>{escape(database.path.name)}</small>{file_name}"
         review_rows = sum(status != "MATCHED" for _, status, _, _ in result.records) + len(result.missing_rows)
         if result.error:
@@ -226,7 +229,7 @@ def result_overview_html(run, issue_limit=12):
                           f'<td class="result-issue" data-label="Issue">{escape(status)}</td>'
                           + (f'<td class="result-detail" data-label="Details">{detail_html}</td>' if show_details else "") + "</tr>")
     issue_header = '<th>File #</th><th>Row</th><th>Lookup value</th><th>Issue</th>' + ('<th>Details</th>' if show_details else '')
-    no_issues = ("No rows need review." if any(result.match_any_field and result.differences for result in run.results)
+    no_issues = ("No rows need review." if any(result.match_any_field and result.differences for result in run.all_results)
                  else "No issues in the compared fields.")
     issue_body = (f'<table class="result-table result-issues"><thead><tr>{issue_header}</tr></thead><tbody>{"".join(issue_rows)}</tbody></table>'
                   if issues else f'<p class="result-note">{no_issues}</p>')
@@ -242,6 +245,8 @@ def render_file_details(result, run, index):
     if result.skipped_database_rows:
         st.caption(f"Skipped {len(result.skipped_database_rows):,} database row(s) with blank {result.database_match_column} values. Source row numbers are listed in the Excel report.")
     st.caption(result.source.path.name)
+    if run.options.manual:
+        st.caption(f"Worksheet {result.source.sheet}, header row {result.source.header_row}")
     if result.database_source:
         st.caption(f"Database: {result.database_source.path.name} - {result.database_source.sheet}")
     if result.error:
@@ -286,6 +291,9 @@ def render_file_details(result, run, index):
         key_position = result.headers.index(result.source.column)
         rows = [{"Row": number, result.source.column: text(values[key_position]), "Result": row_status, "Database row": matches}
                 for number, row_status, matches, values in records[:PREVIEW_LIMIT]]
+        if result.cms_agent_names is not None:
+            for row in rows:
+                row["Matched CMS agent full name"] = result.cms_agent_names.get(row["Row"], "")
         if rows:
             st.dataframe(rows, hide_index=True, width="stretch")
         else:
@@ -316,7 +324,7 @@ def render_file_details(result, run, index):
                    for item in result.mappings):
                 st.caption("Question marks are ignored when comparing customer names. Original names are kept in the report.")
                 st.caption("The replacement character (�) matches Ñ/ñ at the same position in a customer name; other letters must match.")
-            if is_hsbc_mobile_pair(result.headers, result.database_headers, result.source.column, result.database_match_column):
+            if not run.options.manual and is_hsbc_mobile_pair(result.headers, result.database_headers, result.source.column, result.database_match_column):
                 st.caption("Leading Mr./Ms., Mr. and Ms. titles are ignored in last names. The surname and suffixes are still checked; original values stay in the report.")
             if result.source.database_column:
                 st.caption(f"All mapped fields are compared on the same database record using {result.source.column} → {result.database_match_column}.")
@@ -342,11 +350,12 @@ def render_file_details(result, run, index):
 
 
 def render_results(run):
-    results = run.results
+    results = run.all_results
     review_count = sum(result.verdict not in PASSED for result in results)
     matched = sum(result.count("MATCHED") for result in results)
     multiple_databases = len(run.databases) > 1
-    st.markdown('<style>.st-key-check_preparation {display: none;}</style>', unsafe_allow_html=True)
+    if not run.options.manual:
+        st.markdown('<style>.st-key-check_preparation {display: none;}</style>', unsafe_allow_html=True)
     heading, screenshot, download = st.columns([2, 1, 1], vertical_alignment="center")
     with heading:
         st.subheader("Check results")
@@ -367,6 +376,9 @@ def render_results(run):
     columns = st.columns(3)
     labels = (["Database comparisons", "Rows matching all", "Comparisons to review"] if multiple_databases
               else ["Files checked", "Rows matched", "Files to review"])
+    if run.cms_results:
+        labels = ["Comparisons", "Rows matching all databases" if multiple_databases else "Matches across checks",
+                  "Comparisons to review"]
     for column, label, value in zip(columns, labels,
                                     [len(results), run.matched_in_all if multiple_databases else matched, review_count]):
         column.metric(label, f"{value:,}")
@@ -384,13 +396,13 @@ def render_results(run):
 
 def render_result_details(run):
     multiple_databases = len(run.databases) > 1
-    results = run.results
+    results = run.all_results
     for index, result in enumerate(results):
         status = (("Rows matched" if result.match_any_field else "Mapped fields match") if result.verdict == "MAPPED ROWS MATCH" else
                   "Exact match" if result.verdict in PASSED else "File error" if result.error else "Review needed")
         stage = result.file_identifier
         label = f"{stage} · {status}"
-        if multiple_databases:
+        if multiple_databases or index >= len(run.results):
             label = f"{result.database_source.path.name} · {label}"
         if not result.error:
             label += f" · {result.count('MATCHED'):,}/{len(result.records):,} rows matched"
@@ -460,6 +472,121 @@ def render_preparation(prepared, database_upload):
             st.caption(f"{ready_count} file(s) ready to check.")
 
 
+def select_automatic_sheets(uploads, role, known_sheets, active_sheets):
+    occurrences = Counter()
+    selected = []
+    for upload in uploads:
+        sheet = None
+        fingerprint = upload.fingerprint
+        if upload.name.lower().endswith((".xlsx", ".xlsm")) and not excel_password_required(upload):
+            if fingerprint not in active_sheets:
+                if fingerprint in known_sheets:
+                    active_sheets[fingerprint] = known_sheets[fingerprint]
+                else:
+                    try:
+                        active_sheets[fingerprint] = upload_sheets(upload)
+                    except Exception:
+                        # Preparation reports the workbook read error alongside the upload.
+                        active_sheets[fingerprint] = ()
+            sheets = active_sheets[fingerprint]
+            if len(sheets) > 1:
+                automatic_label = "Automatic"
+                while automatic_label in sheets:
+                    automatic_label += " (default)"
+                key = f"{role}_worksheet_{fingerprint}_{occurrences[fingerprint]}"
+                sheet = st.selectbox(f"Worksheet for {upload.name}", ("", *sheets), key=key,
+                                     format_func=lambda name, label=automatic_label: name or label) or None
+        selected.append(sheet)
+        occurrences[fingerprint] += 1
+    return tuple(selected)
+
+
+def manual_sources(uploads, role, metadata):
+    selected = []
+    occurrences = Counter()
+    for upload in uploads:
+        fingerprint = upload.fingerprint
+        key = f"manual_{role}_{fingerprint}_{occurrences[fingerprint]}"
+        occurrences[fingerprint] += 1
+        with st.container(border=True):
+            st.text(upload.name)
+            if excel_password_required(upload):
+                st.caption("Unlock this workbook to see its worksheets.")
+                continue
+            try:
+                if fingerprint not in metadata:
+                    metadata[fingerprint] = upload_sheets(upload)
+                sheets = metadata[fingerprint]
+                if not sheets:
+                    st.error("This workbook has no worksheets.")
+                    continue
+                sheet = st.selectbox(f"Worksheet for {upload.name}", sheets, key=f"{key}_sheet",
+                                     index=0 if len(sheets) == 1 else None, placeholder="Choose a worksheet")
+                if sheet is None:
+                    continue
+                header_row = st.number_input(f"Header row for {upload.name}", min_value=1, max_value=1_048_576,
+                                             value=1, step=1, key=f"{key}_{sheet}_row",
+                                             help="Enter the row that contains your column names.")
+                inspection_key = (fingerprint, sheet, header_row)
+                if inspection_key not in metadata:
+                    metadata[inspection_key] = inspect_upload(upload, sheet, header_row=header_row)
+                info = metadata[inspection_key]
+            except Exception as error:
+                st.error(f"Could not read {upload.name}. {error}")
+                continue
+            layout_key = f"{key}_{sheet}_{header_row}"
+            column = st.selectbox(f"{role.capitalize()} lookup column for {upload.name}", info.headers,
+                                  key=f"{layout_key}_lookup", index=None, placeholder="Choose a header")
+            if column is not None:
+                source = UploadedSource(upload, sheet, column, allow_unnamed_headers=True, header_row=header_row)
+                selected.append((source, info, layout_key))
+    return selected
+
+
+def render_manual_preparation(database_uploads, file_uploads):
+    if not database_uploads or not file_uploads:
+        st.caption("Add a database and at least one file to set up a manual check.")
+        return []
+    st.caption("Choose the worksheet and lookup column for each upload. Lookup values are compared as text.")
+    metadata = st.session_state.setdefault("manual_inspections", {})
+    left, right = st.columns(2)
+    with left:
+        st.markdown("**Databases**")
+        databases = manual_sources(database_uploads, "database", metadata)
+    with right:
+        st.markdown("**Files to check**")
+        files = manual_sources(file_uploads, "file", metadata)
+    if len(databases) != len(database_uploads) or len(files) != len(file_uploads):
+        return []
+
+    preparations = []
+    complete = True
+    for database, database_info, database_key in databases:
+        prepared_files = []
+        for source, info, file_key in files:
+            pair_key = f"{database_key}_{file_key}"
+            mappings = [ColumnMapping(source.column, database.column)]
+            with st.expander(f"Additional fields for {source.upload.name} against {database.upload.name}"):
+                fields = st.multiselect("File columns to compare",
+                                        [header for header in info.headers if header != source.column],
+                                        key=f"{pair_key}_fields")
+                for field in fields:
+                    database_field = st.selectbox(f"Database column for {field}", database_info.headers,
+                                                  key=f"{pair_key}_{field}_mapping", index=None,
+                                                  placeholder="Choose a header")
+                    if database_field is None:
+                        complete = False
+                    else:
+                        mappings.append(ColumnMapping(field, database_field))
+            mapped_source = replace(source, mappings=tuple(mappings), database_column=database.column)
+            prepared_files.append(PreparedUpload(mapped_source, info))
+        preparations.append(PreparedCheck(database, database_info, tuple(prepared_files)))
+    if not complete:
+        st.caption("Choose a database column for every additional field to enable the check.")
+        return []
+    return preparations
+
+
 def main():
     st.set_page_config(page_title="File Checker", page_icon=":material/fact_check:", layout="wide", initial_sidebar_state="collapsed")
     apply_style()
@@ -481,6 +608,7 @@ def main():
                 st.subheader("2. Add files to check")
                 uploaded_files = st.file_uploader("Files to check", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
                                                   key=f"files_upload_{epoch}", label_visibility="collapsed")
+        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
 
         # Accept a single file object as well as Streamlit's multiple-upload list.
         if database_files is None:
@@ -490,49 +618,72 @@ def main():
         database_uploads = read_uploads(database_files, "database_upload_bytes")
         file_uploads = read_uploads(uploaded_files, "campaign_upload_bytes")
         database_count = len(database_uploads)
-        uploads = prompt_for_workbook_passwords(database_uploads + file_uploads)
+        cms_files = ()
+        database_sheets = file_sheets = ()
+        if not manual:
+            unlocked = st.session_state.get("unlocked_workbooks", {})
+            readable_databases = [unlocked.get(upload.fingerprint, upload) for upload in database_uploads]
+            readable_files = [unlocked.get(upload.fingerprint, upload) for upload in file_uploads]
+            known_sheets = st.session_state.get("automatic_sheets", {})
+            active_sheets = {}
+            left, right = st.columns(2)
+            with left:
+                database_sheets = select_automatic_sheets(readable_databases, "database", known_sheets, active_sheets)
+            with right:
+                file_sheets = select_automatic_sheets(readable_files, "file", known_sheets, active_sheets)
+            st.session_state.automatic_sheets = active_sheets
+            cms_signature = (AUTO_DETECTION_VERSION, tuple(upload.fingerprint for upload in readable_files), file_sheets)
+            if st.session_state.get("cms_detection_signature") != cms_signature:
+                st.session_state.cms_files = prepare_cms_files(readable_files, file_sheets=file_sheets)
+                st.session_state.cms_detection_signature = cms_signature
+            cms_files = st.session_state.cms_files
+        saved_cms = saved_cms_reference() if cms_files else None
+        uploads = prompt_for_workbook_passwords(database_uploads + file_uploads + ([saved_cms] if saved_cms else []))
+        cms_reference = uploads.pop() if saved_cms else None
+        cms_ready = cms_reference is not None and not excel_password_required(cms_reference)
         database_uploads, file_uploads = uploads[:database_count], uploads[database_count:]
         database_fingerprints = tuple(upload.fingerprint for upload in database_uploads)
-        occurrences = Counter()
-        worksheet_keys = []
-        for fingerprint in database_fingerprints:
-            worksheet_keys.append(f"database_worksheet_{fingerprint}_{occurrences[fingerprint]}")
-            occurrences[fingerprint] += 1
-        selected_sheets = tuple(st.session_state.get(key) or None for key in worksheet_keys)
-        current_inputs = (AUTO_DETECTION_VERSION, tuple(zip(database_fingerprints, selected_sheets)),
-                          tuple(upload.fingerprint for upload in file_uploads))
+        current_inputs = (AUTO_DETECTION_VERSION, manual, database_fingerprints, database_sheets,
+                          tuple(upload.fingerprint for upload in file_uploads), file_sheets,
+                          cms_reference.fingerprint if cms_reference else None)
         if st.session_state.get("input_signature") != current_inputs:
             reset_results()
             st.session_state.pop("preparation", None)
+            st.session_state.pop("manual_inspections", None)
             st.session_state.input_signature = current_inputs
 
         preparations = []
-        if database_uploads and file_uploads:
+        if not manual and database_uploads and file_uploads:
             if "preparation" not in st.session_state:
                 with st.spinner("Detecting worksheets, headers, and lookup columns..."):
                     st.session_state.preparation = [prepare_uploaded_check(database, file_uploads, database_sheet=sheet,
+                                                                           file_sheets=file_sheets,
                                                                            retain_database=len(database_uploads) == 1)
-                                                    for database, sheet in zip(database_uploads, selected_sheets)]
+                                                    for database, sheet in zip(database_uploads, database_sheets)]
             preparations = st.session_state.preparation
 
-        ready = bool(preparations and file_uploads and all(
-            item.database and not item.database_error for item in preparations))
         with st.container(key="check_preparation"):
-            for database_upload, prepared, worksheet_key in zip(database_uploads, preparations, worksheet_keys):
-                if len(prepared.database_sheets) > 1:
-                    automatic_label = "Automatic"
-                    while automatic_label in prepared.database_sheets:
-                        automatic_label += " (default)"
-                    st.selectbox(f"Worksheet for {database_upload.name}", ("", *prepared.database_sheets),
-                                 format_func=lambda sheet, label=automatic_label: sheet or label, key=worksheet_key)
-                render_preparation(prepared, database_upload)
-            if not database_uploads:
+            if manual:
+                preparations = render_manual_preparation(database_uploads, file_uploads)
+            else:
+                for database_upload, prepared in zip(database_uploads, preparations):
+                    render_preparation(prepared, database_upload)
+            if cms_files:
+                if not saved_cms:
+                    st.warning("The CMS agent reference is unavailable.")
+                elif cms_ready:
+                    st.caption(f"CMS agent reference unlocked. {len(cms_files)} file(s) have a CMS check.")
+            if not manual and not database_uploads and not cms_files:
                 st.caption("Add a database and your files to get started. Excel and CSV are supported.")
-            elif database_uploads and not file_uploads:
+            elif not manual and not database_uploads and len(cms_files) < len(file_uploads):
+                st.caption("Add a database to check files without a CMS header.")
+            elif not manual and database_uploads and not file_uploads:
                 st.caption("Add at least one file to check.")
 
-        options = Options(ignore_case=True, trim_spaces=True, mapped_fields=True,
-                          require_flow_stage=True, allow_missing_flow_stage=True)
+        ready = bool(preparations and file_uploads and all(
+            item.database and not item.database_error for item in preparations)) or bool(
+                not database_uploads and cms_ready and cms_files)
+        options = Options(mapped_fields=True, manual=True) if manual else AUTOMATIC_OPTIONS
         signature = tuple(configuration_signature(check.database, [item.source for item in check.files], options)
                           for check in preparations) if ready else None
         if st.session_state.get("check_run") and st.session_state.get("check_signature") != signature:
@@ -546,8 +697,13 @@ def main():
 
             try:
                 with st.spinner("Checking your files..."):
-                    st.session_state.check_run = (run_prepared_check(preparations[0], update) if len(preparations) == 1
-                                                  else run_prepared_checks(preparations, update))
+                    if cms_files:
+                        st.session_state.check_run = run_prepared_checks(
+                            preparations, update, cms_reference=cms_reference, cms_files=cms_files)
+                    else:
+                        st.session_state.check_run = (run_prepared_check(preparations[0], update, options=options)
+                                                      if len(preparations) == 1 else
+                                                      run_prepared_checks(preparations, update, options=options))
                     st.session_state.check_signature = signature
             except Exception as error:
                 st.error(f"Unable to complete the check: {error}")

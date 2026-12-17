@@ -111,15 +111,95 @@ def prompt_for_workbook_passwords(uploads, *, keep_unlocked=None):
 def apply_style():
     st.markdown("""
 <style>
-    :root {color-scheme: dark;}
+    :root {color-scheme: dark; --new-year-gold: #ffd489;}
     .stMainBlockContainer {width: 100%; max-width: none; padding: 2.5rem 1.5rem 3rem;}
     h1 {font-size: 2.2rem !important; letter-spacing: -0.06rem;}
     h3 {font-size: 1.15rem !important;}
+    .new-year-banner {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        min-height: 9.5rem;
+        padding: 1.5rem clamp(1.125rem, 4vw, 3rem);
+        border: 1px solid #5b456e;
+        border-radius: 20px;
+        background:
+            radial-gradient(ellipse at 79% 100%, #482559 0%, transparent 58%),
+            linear-gradient(110deg, #1a1427 12%, #201633 57%, #231333);
+    }
+    .new-year-title {position: relative; z-index: 1;}
+    .new-year-title h1 {padding: 0; color: #fff6e7;}
+    .new-year-title .new-year-greeting {
+        margin: 0 0 0.35rem;
+        color: var(--new-year-gold);
+        font-size: 0.78rem;
+        font-weight: 700;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+    }
+    .new-year-fireworks {
+        position: absolute;
+        inset: 0 0 0 37%;
+        pointer-events: none;
+        background:
+            radial-gradient(circle at 25% 28%, #ffe2a9 0.8px, transparent 1.7px),
+            radial-gradient(circle at 45% 77%, #e2b7ff 0.9px, transparent 1.8px),
+            radial-gradient(circle at 58% 20%, #fff3d6 0.8px, transparent 1.8px),
+            radial-gradient(circle at 85% 24%, #ffd2e2 0.9px, transparent 1.8px),
+            radial-gradient(circle at 92% 70%, #ffe6af 0.9px, transparent 1.8px);
+    }
+    .new-year-firework {position: absolute; font-size: clamp(0.55rem, 1.2vw, 1rem);}
+    .new-year-firework:nth-child(1) {left: 72%; top: 38%; color: #ffd489; --delay: 0s;}
+    .new-year-firework:nth-child(2) {left: 42%; top: 29%; color: #c5a5ff; --delay: 0.6s;}
+    .new-year-firework:nth-child(3) {left: 57%; top: 70%; color: #ff9bc2; --delay: 1.1s;}
+    .new-year-firework::before, .new-year-firework::after {
+        content: "";
+        position: absolute;
+        width: 0.17em;
+        border-radius: 50%;
+        filter: drop-shadow(0 0 0.27em currentColor);
+    }
+    .new-year-firework::before {
+        height: 0.17em;
+        box-shadow:
+            0 -4.7em 0 0.05em, 2.1em -4em, 3.9em -2.5em 0 0.05em, 4.7em -0.65em,
+            4.4em 1.65em, 3em 3.45em 0 0.04em, 1em 4.3em, -1.2em 4.6em 0 0.025em,
+            -3.3em 3.2em, -4.65em 1.2em 0 0.045em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
+            0.4em -2.8em, 1.85em -2em, 2.55em -0.4em, 2.1em 1.3em, 0.5em 2.75em,
+            -0.95em 2.35em, -2.3em 1em, -2.6em -0.65em, -1.75em -1.85em;
+        animation: new-year-burst 3.5s var(--delay) ease-out both;
+    }
+    .new-year-firework::after {
+        height: 1.7em;
+        background: linear-gradient(currentColor, transparent);
+        animation: new-year-launch 3.5s var(--delay) ease-out both;
+    }
+    @keyframes new-year-launch {
+        0% {opacity: 0; transform: translateY(8em);}
+        5% {opacity: 0.95;}
+        14%, 100% {opacity: 0; transform: translateY(0);}
+    }
+    @keyframes new-year-burst {
+        0%, 12% {opacity: 0; transform: scale(0.12);}
+        16% {opacity: 0.9; transform: scale(0.38);}
+        48% {opacity: 0.68; transform: scale(1);}
+        100% {opacity: 0.48; transform: translateY(0.65em) scale(1.08);}
+    }
+    @media (max-width: 640px) {
+        .new-year-banner {min-height: 8rem;}
+        .new-year-fireworks {inset-inline-start: 48%; opacity: 0.75;}
+    }
+    @media (prefers-reduced-motion: reduce) {
+        .new-year-firework::before {animation: none; opacity: 0.56;}
+        .new-year-firework::after {animation: none; opacity: 0;}
+    }
     .st-key-upload_database_card, .st-key-upload_files_card {
-        background: #121c2a; border: 1px solid #29374b; border-radius: 16px;
+        background: #1b1728; border: 1px solid #40334e; border-radius: 16px;
     }
     [data-testid="stFileUploaderDropzone"] {
-        background: #182435; border: 1px dashed #35465e; border-radius: 12px;
+        background: #251e34; border: 1px dashed #69567b; border-radius: 12px;
     }
     .st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div > span:last-child {
         display: none;
@@ -129,20 +209,22 @@ def apply_style():
     }
     [data-testid="stMetricValue"] {font-size: 1.8rem;}
     [data-testid="stBaseButton-primary"] {
-        background: #2dd4bf; color: #062b25; border-color: #2dd4bf;
+        background: var(--new-year-gold); color: #2a1931; border-color: var(--new-year-gold);
         border-radius: 10px; font-weight: 600;
     }
     [data-testid="stBaseButton-primary"] p {color: inherit;}
     [data-testid="stBaseButton-primary"]:not(:disabled):hover {
-        background: #5eead4; border-color: #5eead4; color: #062b25;
+        background: #ffe7b6; color: #2a1931; border-color: #ffe7b6;
     }
     [data-testid="stBaseButton-primary"]:disabled {
-        background: #182432; border-color: #29374b; color: #8392a7;
+        background: #251e34; border-color: #40334e; color: #aa9bb9;
     }
     [data-testid="stBaseButton-secondary"] {
-        background: #1b283a; border-color: #35445b; color: #e4ecf7; border-radius: 10px;
+        background: #2b223a; border-color: #5c486b; color: #f3eaf8; border-radius: 10px;
     }
-    [data-testid="stBaseButton-secondary"]:not(:disabled):hover {border-color: #2dd4bf; color: #5eead4;}
+    [data-testid="stBaseButton-secondary"]:not(:disabled):hover {
+        border-color: var(--new-year-gold); color: var(--new-year-gold);
+    }
     .result-overview {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; margin: 8px 0 12px;}
     .result-panel {min-width: 0; border: 1px solid #29374b; border-radius: 12px; overflow-x: auto; background: #111a27;}
     .result-panel h4 {font-size: 16px; margin: 0; padding: 12px 14px; background: #172334;}
@@ -647,12 +729,24 @@ def main():
     st.set_page_config(page_title="File Checker", page_icon=":material/fact_check:", layout="wide", initial_sidebar_state="collapsed")
     apply_style()
     with st.container(key="check_setup"):
-        title, restart = st.columns([4, 1], vertical_alignment="center")
-        with title:
-            st.title("File checker")
+        st.markdown("""
+<header class="new-year-banner">
+    <div class="new-year-title">
+        <p class="new-year-greeting">Happy New Year 2027</p>
+        <h1>File checker</h1>
+    </div>
+    <div class="new-year-fireworks" aria-hidden="true">
+        <span class="new-year-firework"></span>
+        <span class="new-year-firework"></span>
+        <span class="new-year-firework"></span>
+    </div>
+</header>
+""", unsafe_allow_html=True)
+        mode, restart = st.columns([4, 1], vertical_alignment="bottom")
+        with mode:
+            manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
         with restart:
             st.button("Start over", on_click=clear_session, key="clear_session", type="tertiary", width="stretch")
-        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
         epoch = st.session_state.get("upload_epoch", 0)
         left, right = st.columns(2)
         with left:

@@ -41,10 +41,12 @@ PREVIEW_LIMIT = 500
 PASSED = {"EXACT MATCH", "MAPPED ROWS MATCH", "SAME ROWS"}
 
 
-def clear_session():
+def clear_files():
     epoch = st.session_state.get("upload_epoch", 0) + 1
+    mode = st.session_state["check_mode"]
     st.session_state.clear()
     st.session_state.upload_epoch = epoch
+    st.session_state.check_mode = mode
 
 
 def read_uploads(files, cache_key):
@@ -121,7 +123,7 @@ def apply_style():
         overflow: hidden;
         display: flex;
         align-items: center;
-        min-height: 9.5rem;
+        min-height: 11rem;
         padding: 1.5rem clamp(1.125rem, 4vw, 3rem);
         border: 1px solid #5b456e;
         border-radius: 20px;
@@ -150,49 +152,72 @@ def apply_style():
             radial-gradient(circle at 85% 24%, #ffd2e2 0.9px, transparent 1.8px),
             radial-gradient(circle at 92% 70%, #ffe6af 0.9px, transparent 1.8px);
     }
-    .new-year-firework {position: absolute; font-size: clamp(0.55rem, 1.2vw, 1rem);}
-    .new-year-firework:nth-child(1) {left: 72%; top: 38%; color: #ffd489; --delay: 0s;}
-    .new-year-firework:nth-child(2) {left: 42%; top: 29%; color: #c5a5ff; --delay: 0.6s;}
-    .new-year-firework:nth-child(3) {left: 57%; top: 70%; color: #ff9bc2; --delay: 1.1s;}
+    .new-year-firework {position: absolute; font-size: clamp(0.7rem, 1.4vw, 1.1rem);}
+    .new-year-firework:nth-child(1) {left: 69%; top: 45%; color: #ffd489; --delay: 0s;}
+    .new-year-firework:nth-child(2) {left: 29%; top: 48%; color: #c5a5ff; --delay: 0.9s;}
+    .new-year-firework:nth-child(3) {left: 53%; top: 60%; color: #ff9bc2; --delay: 1.8s;}
     .new-year-firework::before, .new-year-firework::after {
         content: "";
         position: absolute;
-        width: 0.17em;
+        width: 0.25em;
         border-radius: 50%;
-        filter: drop-shadow(0 0 0.27em currentColor);
+        filter: drop-shadow(0 0 0.34em currentColor);
     }
     .new-year-firework::before {
-        height: 0.17em;
+        height: 0.25em;
         box-shadow:
             0 -4.7em 0 0.05em, 2.1em -4em, 3.9em -2.5em 0 0.05em, 4.7em -0.65em,
             4.4em 1.65em, 3em 3.45em 0 0.04em, 1em 4.3em, -1.2em 4.6em 0 0.025em,
             -3.3em 3.2em, -4.65em 1.2em 0 0.045em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
             0.4em -2.8em, 1.85em -2em, 2.55em -0.4em, 2.1em 1.3em, 0.5em 2.75em,
             -0.95em 2.35em, -2.3em 1em, -2.6em -0.65em, -1.75em -1.85em;
-        animation: new-year-burst 3.5s var(--delay) ease-out both;
+        animation: new-year-burst 5s ease-out var(--delay) infinite both;
     }
     .new-year-firework::after {
-        height: 1.7em;
-        background: linear-gradient(currentColor, transparent);
-        animation: new-year-launch 3.5s var(--delay) ease-out both;
+        height: 2.4em;
+        background: linear-gradient(#fff6e7, currentColor 32%, transparent);
+        animation: new-year-launch 5s ease-out var(--delay) infinite both;
     }
     @keyframes new-year-launch {
-        0% {opacity: 0; transform: translateY(8em);}
-        5% {opacity: 0.95;}
-        14%, 100% {opacity: 0; transform: translateY(0);}
+        0% {opacity: 0; transform: translateY(6em) scaleY(0.55);}
+        3% {opacity: 1;}
+        11% {opacity: 1; transform: translateY(0);}
+        15%, 100% {opacity: 0; transform: translateY(-0.4em) scaleY(0.3);}
     }
     @keyframes new-year-burst {
-        0%, 12% {opacity: 0; transform: scale(0.12);}
-        16% {opacity: 0.9; transform: scale(0.38);}
-        48% {opacity: 0.68; transform: scale(1);}
-        100% {opacity: 0.48; transform: translateY(0.65em) scale(1.08);}
+        0%, 11% {opacity: 0; transform: scale(0.12);}
+        16% {opacity: 1; transform: scale(0.52);}
+        34% {opacity: 0.9; transform: translateY(0.2em) scale(0.98);}
+        59%, 100% {opacity: 0; transform: translateY(1.45em) scale(1.14);}
+    }
+    .new-year-motion-control {
+        position: absolute;
+        inset-inline-end: 0.8rem;
+        bottom: 0.65rem;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        gap: 0.35rem;
+        padding: 0.2rem 0.45rem;
+        border-radius: 6px;
+        background: #21182c;
+        color: #f3eaf8;
+        font-size: 0.75rem;
+        cursor: pointer;
+    }
+    .new-year-motion-control input {margin: 0; accent-color: var(--new-year-gold);}
+    .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::before,
+    .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::after {
+        animation-play-state: paused;
     }
     @media (max-width: 640px) {
-        .new-year-banner {min-height: 8rem;}
-        .new-year-fireworks {inset-inline-start: 48%; opacity: 0.75;}
+        .new-year-banner {min-height: 9rem;}
+        .new-year-fireworks {inset-inline-start: 46%;}
+        .new-year-firework {font-size: 0.65rem;}
     }
     @media (prefers-reduced-motion: reduce) {
-        .new-year-firework::before {animation: none; opacity: 0.56;}
+        .new-year-motion-control {display: none;}
+        .new-year-firework::before {animation: none; opacity: 0.46;}
         .new-year-firework::after {animation: none; opacity: 0;}
     }
     .st-key-upload_database_card, .st-key-upload_files_card {
@@ -740,13 +765,10 @@ def main():
         <span class="new-year-firework"></span>
         <span class="new-year-firework"></span>
     </div>
+    <label class="new-year-motion-control"><input type="checkbox">Pause fireworks</label>
 </header>
 """, unsafe_allow_html=True)
-        mode, restart = st.columns([4, 1], vertical_alignment="bottom")
-        with mode:
-            manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
-        with restart:
-            st.button("Start over", on_click=clear_session, key="clear_session", type="tertiary", width="stretch")
+        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
         epoch = st.session_state.get("upload_epoch", 0)
         left, right = st.columns(2)
         with left:
@@ -760,6 +782,10 @@ def main():
                 uploaded_files = st.file_uploader("Files to check", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
                                                   key=f"files_upload_{epoch}", max_upload_size=200,
                                                   label_visibility="collapsed")
+        with st.container(horizontal=True, horizontal_alignment="right", key="upload_actions"):
+            st.button("Clear files", key="clear_files", on_click=clear_files, icon=":material/delete_sweep:",
+                      disabled=not (database_files or uploaded_files),
+                      help="Remove all uploaded databases, files to check, and their results.")
         # Accept a single file object as well as Streamlit's multiple-upload list.
         if database_files is None:
             database_files = []

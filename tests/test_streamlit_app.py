@@ -292,10 +292,14 @@ class StreamlitAppTests(unittest.TestCase):
 
     def test_clear_removes_uploads_results_and_detection(self):
         self.run_check()
-        self.app.button(key="clear_session").click().run()
+        clear = self.app.button(key="clear_files")
+        self.assertEqual(clear.label, "Clear files")
+        self.assertFalse(clear.disabled)
+        clear.click().run()
         self.assertFalse(self.app.exception)
         self.assertNotIn("check_run", self.app.session_state)
         self.assertEqual(self.app.session_state["upload_epoch"], 1)
+        self.assertTrue(self.app.button(key="clear_files").disabled)
         self.assertTrue(self.app.button(key="run_check").disabled)
         self.assertFalse(self.app.dataframe)
 

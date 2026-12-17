@@ -38,7 +38,7 @@ To enable CMS checks, provision `cms_agent_reference.enc` alongside the app file
 
 ## PARKED, LEGACY, and new layouts
 
-Upload `PARKED.xlsx` as the database with `PARKED TEMPLATE.csv` as the file to check. After downloading that result, use **Start over** and upload `LEGACY.xlsx` with `LEGACY TEMPLATE.csv`. Local sample inspection counted 2,324 PARKED template rows and 1,470 LEGACY template rows, excluding headers.
+Upload `PARKED.xlsx` as the database with `PARKED TEMPLATE.csv` as the file to check. After downloading that result, use **Clear files** under the upload panels and upload `LEGACY.xlsx` with `LEGACY TEMPLATE.csv`. Local sample inspection counted 2,324 PARKED template rows and 1,470 LEGACY template rows, excluding headers.
 
 These templates check four fields on one debtor record. PARKED's unnamed column K is displayed as `Unnamed column K`; LEGACY's named `Debtor` column serves the same purpose:
 
@@ -129,7 +129,7 @@ The report includes all checked rows, individual cell differences, and field cov
 
 - Uploads are transferred to the Streamlit server and kept in that browser session. Inspection metadata, comparison results, and report bytes use session state rather than a global cache.
 - Each check writes inputs into an isolated temporary directory and removes it when the check finishes or fails. Reports use uploaded filenames rather than server temporary paths.
-- **Start over** resets the current app session and shows empty upload controls. Refreshing or disconnecting can also reset Streamlit session state; save your downloaded report if you need to keep it.
+- **Clear files** empties both upload panels and clears their results while keeping your check mode. Refreshing or disconnecting can also reset Streamlit session state; save your downloaded report if you need to keep it.
 - The app has no database, external API calls, permanent upload storage, or configured login. App access is managed through your Community Cloud sharing settings.
 - The database uploader uses Streamlit's largest supported size setting in `.streamlit/config.toml` (2,147,483,647 MiB). Available server memory determines which database files the checker can process. The **Files to check** uploader has a 200 MiB limit per file.
 

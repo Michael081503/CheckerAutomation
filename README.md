@@ -2,7 +2,7 @@
 
 A Streamlit app for validating rows in Excel or CSV files against one or more databases. Upload your databases and files, review the detected layout, and click **Check files**. Every file is checked independently against every database. The app automatically detects headers, finds the lookup column, compares supported fields, and provides one Excel report download. It supports SALAD master lists, PARKED and LEGACY assignment templates, unfamiliar exports with reliable account identifiers, CHCODE campaign files, HSBC mobile blasts, DataGrid email blasts, SALAD and PL endorsement email blasts, PL and SALAD Viber blasts, and files without headers. It is prepared for Streamlit Community Cloud.
 
-The 2027 New Year theme uses a dark palette, gold accents, and fireworks that animate when the page opens. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
+The 2027 New Year theme uses a dark palette, gold accents, and looping fireworks with a pause control. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
 
 ## Manual checks
 
@@ -226,7 +226,7 @@ Check each template with the database that has the same name without `TEMPLATE`:
 | `PARKED.xlsx` | `PARKED TEMPLATE.csv` | 2,324 |
 | `LEGACY.xlsx` | `LEGACY TEMPLATE.csv` | 1,470 |
 
-Double-click **Start Checker.bat**, upload one pair, and select **Check files**. Download its report, then use **Start over** to check the other pair. Both supplied pairs were checked successfully: all 2,324 PARKED rows and 1,470 LEGACY rows match across the four checked fields, with no missing or blank debtor IDs. Headers are excluded. The local reports are `reports/PARKED_check_2026-11-03.xlsx` and `reports/LEGACY_check_2026-11-03.xlsx`. The checker validates four fields on the same debtor record:
+Double-click **Start Checker.bat**, upload one pair, and select **Check files**. Download its report, then use **Clear files** under the upload panels to check the other pair. Both supplied pairs were checked successfully: all 2,324 PARKED rows and 1,470 LEGACY rows match across the four checked fields, with no missing or blank debtor IDs. Headers are excluded. The local reports are `reports/PARKED_check_2026-11-03.xlsx` and `reports/LEGACY_check_2026-11-03.xlsx`. The checker validates four fields on the same debtor record:
 
 | Template column | Database column | Check |
 | --- | --- | --- |
@@ -258,7 +258,7 @@ Upload the app source to a GitHub repository, then select that repository in Str
 
 Upload your databases and campaign files through the app after deployment. The repository's `.gitignore` excludes Excel/CSV inputs, generated reports, uploads, and Streamlit secrets.
 
-Uploaded data is processed on the app server. Each browser session keeps its own inspection metadata, results, and downloadable report. With one database, the browser reuses the parsed worksheet for the upcoming check and releases its rows when the check finishes. The app does not use a shared data cache or save uploads to the repository. Temporary files are deleted after inspection or checking, including failures. **Start over** resets the current app session. Uploads and results do not survive a server restart.
+Uploaded data is processed on the app server. Each browser session keeps its own inspection metadata, results, and downloadable report. With one database, the browser reuses the parsed worksheet for the upcoming check and releases its rows when the check finishes. The app does not use a shared data cache or save uploads to the repository. Temporary files are deleted after inspection or checking, including failures. **Clear files** empties both upload panels and clears their results while keeping your check mode. Uploads and results do not survive a server restart.
 
 ## Check your files
 

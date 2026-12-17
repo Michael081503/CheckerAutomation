@@ -1,5 +1,6 @@
 [server]
-maxUploadSize = 200
+# Streamlit requires a size in MiB and sends it to the browser as a signed 32-bit integer.
+maxUploadSize = 2147483647
 
 [browser]
 gatherUsageStats = false

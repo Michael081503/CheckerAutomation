@@ -121,6 +121,12 @@ def apply_style():
     [data-testid="stFileUploaderDropzone"] {
         background: #182435; border: 1px dashed #35465e; border-radius: 12px;
     }
+    .st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div > span:last-child {
+        display: none;
+    }
+    .st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div::after {
+        content: "XLSX, XLSM, CSV"; color: #a8b6c9; font-size: 0.875rem;
+    }
     [data-testid="stMetricValue"] {font-size: 1.8rem;}
     [data-testid="stBaseButton-primary"] {
         background: #2dd4bf; color: #062b25; border-color: #2dd4bf;
@@ -658,7 +664,8 @@ def main():
             with st.container(border=True, key="upload_files_card"):
                 st.subheader("2. Add files to check")
                 uploaded_files = st.file_uploader("Files to check", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
-                                                  key=f"files_upload_{epoch}", label_visibility="collapsed")
+                                                  key=f"files_upload_{epoch}", max_upload_size=200,
+                                                  label_visibility="collapsed")
         # Accept a single file object as well as Streamlit's multiple-upload list.
         if database_files is None:
             database_files = []

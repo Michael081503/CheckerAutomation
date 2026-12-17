@@ -131,9 +131,9 @@ The report includes all checked rows, individual cell differences, and field cov
 - Each check writes inputs into an isolated temporary directory and removes it when the check finishes or fails. Reports use uploaded filenames rather than server temporary paths.
 - **Start over** resets the current app session and shows empty upload controls. Refreshing or disconnecting can also reset Streamlit session state; save your downloaded report if you need to keep it.
 - The app has no database, external API calls, permanent upload storage, or configured login. App access is managed through your Community Cloud sharing settings.
-- `.streamlit/config.toml` sets a 200 MB limit per uploaded file, matching Streamlit's default. Uploaded workbooks expand in memory during parsing, so available Cloud resources can limit practical file sizes before that upload limit.
+- The database uploader uses Streamlit's largest supported size setting in `.streamlit/config.toml` (2,147,483,647 MiB). Available server memory determines which database files the checker can process. The **Files to check** uploader has a 200 MiB limit per file.
 
-For upload-limit configuration, see the official [`st.file_uploader` documentation](https://docs.streamlit.io/develop/api-reference/widgets/st.file_uploader). Change `server.maxUploadSize` in `.streamlit/config.toml` if your environment needs a different limit.
+The database uploader inherits `server.maxUploadSize`. The **Files to check** uploader uses the `max_upload_size` argument. See the [`st.file_uploader` documentation](https://docs.streamlit.io/develop/api-reference/widgets/st.file_uploader).
 
 ## Run locally
 

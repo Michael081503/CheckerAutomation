@@ -106,42 +106,47 @@
     inset: 0 0 0 43%;
     pointer-events: none;
 }
-.new-year-firework {position: absolute; font-size: clamp(.48rem, 1vw, .77rem);}
-.new-year-firework:nth-child(1) {left: 15%; top: 69%; color: var(--green); --delay: .65s;}
-.new-year-firework:nth-child(2) {left: 87%; top: 32%; color: var(--gold); --delay: 3.9s;}
+.new-year-firework {
+    position: absolute;
+    width: 10em;
+    height: 10em;
+    translate: -50% -50%;
+    font-size: clamp(.65rem, 1.45vw, 1.6rem);
+}
+.new-year-firework:nth-child(1) {left: 17%; top: 58%; color: #b5ffe3; --delay: -1.65s;}
+.new-year-firework:nth-child(2) {left: 78%; top: 40%; color: #ffda93; --delay: -5.05s; scale: .82;}
 .new-year-firework::before, .new-year-firework::after {
     content: "";
     position: absolute;
-    width: 0.19em;
-    border-radius: 50%;
-    filter: drop-shadow(0 0 0.34em currentColor);
+    animation: new-year-burst 6.8s ease-out var(--delay) infinite;
 }
 .new-year-firework::before {
-    height: 0.19em;
-    box-shadow:
-        0 -4.7em 0 .05em, 2.1em -4em, 3.9em -2.5em 0 .05em, 4.7em -.65em,
-        4.4em 1.65em, 3em 3.45em 0 .04em, 1em 4.3em, -1.2em 4.6em 0 .025em,
-        -3.3em 3.2em, -4.65em 1.2em 0 .045em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
-        .4em -2.8em, 1.85em -2em, 2.55em -.4em, 2.1em 1.3em, .5em 2.75em,
-        -.95em 2.35em, -2.3em 1em, -2.6em -.65em, -1.75em -1.85em;
-    animation: new-year-burst 8s ease-out var(--delay) infinite both;
+    inset: 0;
+    background: repeating-conic-gradient(from -2deg, currentColor 0deg .9deg, transparent 2.6deg 20deg);
+    mask-image: radial-gradient(transparent 10%, #0006 26%, #000e 48%, #0007 62%, transparent 70%);
 }
 .new-year-firework::after {
-    height: 2.4em;
-    background: linear-gradient(#fff6e7, currentColor 32%, transparent);
-    animation: new-year-launch 8s ease-out var(--delay) infinite both;
-}
-@keyframes new-year-launch {
-    0% {opacity: 0; transform: translateY(6em) scaleY(.55);}
-    3% {opacity: .8;}
-    11% {opacity: .8; transform: translateY(0);}
-    15%, 100% {opacity: 0; transform: translateY(-.4em) scaleY(.3);}
+    left: 50%;
+    top: 50%;
+    width: .18em;
+    height: .18em;
+    translate: -50% -50%;
+    border-radius: 50%;
+    background: #fff4d8;
+    filter: drop-shadow(0 0 .19em currentColor);
+    box-shadow:
+        0 -4.7em 0 .035em, 2.1em -4em, 3.9em -2.5em 0 .035em, 4.7em -.65em,
+        4.4em 1.65em, 3em 3.45em 0 .035em, 1em 4.3em, -1.2em 4.6em,
+        -3.3em 3.2em, -4.65em 1.2em 0 .035em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
+        .4em -2.8em, 1.85em -2em, 2.55em -.4em, 2.1em 1.3em, .5em 2.75em,
+        -.95em 2.35em, -2.3em 1em, -2.6em -.65em, -1.75em -1.85em;
 }
 @keyframes new-year-burst {
-    0%, 11% {opacity: 0; transform: scale(.12);}
-    17% {opacity: .76; transform: scale(.52);}
-    32% {opacity: .5; transform: translateY(.2em) scale(.98);}
-    54%, 100% {opacity: 0; transform: translateY(1.45em) scale(1.14);}
+    0% {opacity: 0; transform: scale(.24);}
+    12% {opacity: 1; transform: scale(.67);}
+    27% {opacity: 1; transform: scale(.94);}
+    44% {opacity: .8; transform: scale(1);}
+    68%, 100% {opacity: 0; transform: translateY(.65em) scale(1.1);}
 }
 .new-year-motion-control {
     position: absolute;
@@ -165,6 +170,9 @@
 .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::before,
 .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::after {
     animation-play-state: paused;
+    /* Show a full burst even when the animation is paused during its fade. */
+    opacity: .9 !important;
+    transform: none !important;
 }
 .st-key-mode_picker, .st-key-check_actions {
     padding: .65rem .9rem;

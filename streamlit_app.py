@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import importlib
+from base64 import b64encode
 from collections import Counter
 from dataclasses import replace
 from html import escape
+from pathlib import Path
 
 import streamlit as st
 
@@ -39,6 +41,7 @@ from web_checker import (AUTOMATIC_OPTIONS, AUTO_DETECTION_VERSION, PreparedChec
 
 PREVIEW_LIMIT = 500
 PASSED = {"EXACT MATCH", "MAPPED ROWS MATCH", "SAME ROWS"}
+APP_DIR = Path(__file__).resolve().parent
 
 
 def clear_files():
@@ -110,181 +113,6 @@ def prompt_for_workbook_passwords(uploads, *, keep_unlocked=None):
     return [unlocked.get(key, upload) for key, upload in zip(upload_keys, uploads)]
 
 
-def apply_style():
-    st.markdown("""
-<style>
-    :root {color-scheme: dark; --new-year-gold: #ffd489;}
-    .stMainBlockContainer {width: 100%; max-width: none; padding: 2.5rem 1.5rem 3rem;}
-    h1 {font-size: 2.2rem !important; letter-spacing: -0.06rem;}
-    h3 {font-size: 1.15rem !important;}
-    .new-year-banner {
-        position: relative;
-        isolation: isolate;
-        overflow: hidden;
-        display: flex;
-        align-items: center;
-        min-height: 11rem;
-        padding: 1.5rem clamp(1.125rem, 4vw, 3rem);
-        border: 1px solid #5b456e;
-        border-radius: 20px;
-        background:
-            radial-gradient(ellipse at 79% 100%, #482559 0%, transparent 58%),
-            linear-gradient(110deg, #1a1427 12%, #201633 57%, #231333);
-    }
-    .new-year-title {position: relative; z-index: 1;}
-    .new-year-title h1 {padding: 0; color: #fff6e7;}
-    .new-year-title .new-year-greeting {
-        margin: 0 0 0.35rem;
-        color: var(--new-year-gold);
-        font-size: 0.78rem;
-        font-weight: 700;
-        letter-spacing: 0.13em;
-        text-transform: uppercase;
-    }
-    .new-year-fireworks {
-        position: absolute;
-        inset: 0 0 0 37%;
-        pointer-events: none;
-        background:
-            radial-gradient(circle at 25% 28%, #ffe2a9 0.8px, transparent 1.7px),
-            radial-gradient(circle at 45% 77%, #e2b7ff 0.9px, transparent 1.8px),
-            radial-gradient(circle at 58% 20%, #fff3d6 0.8px, transparent 1.8px),
-            radial-gradient(circle at 85% 24%, #ffd2e2 0.9px, transparent 1.8px),
-            radial-gradient(circle at 92% 70%, #ffe6af 0.9px, transparent 1.8px);
-    }
-    .new-year-firework {position: absolute; font-size: clamp(0.7rem, 1.4vw, 1.1rem);}
-    .new-year-firework:nth-child(1) {left: 69%; top: 45%; color: #ffd489; --delay: 0s;}
-    .new-year-firework:nth-child(2) {left: 29%; top: 48%; color: #c5a5ff; --delay: 0.9s;}
-    .new-year-firework:nth-child(3) {left: 53%; top: 60%; color: #ff9bc2; --delay: 1.8s;}
-    .new-year-firework::before, .new-year-firework::after {
-        content: "";
-        position: absolute;
-        width: 0.25em;
-        border-radius: 50%;
-        filter: drop-shadow(0 0 0.34em currentColor);
-    }
-    .new-year-firework::before {
-        height: 0.25em;
-        box-shadow:
-            0 -4.7em 0 0.05em, 2.1em -4em, 3.9em -2.5em 0 0.05em, 4.7em -0.65em,
-            4.4em 1.65em, 3em 3.45em 0 0.04em, 1em 4.3em, -1.2em 4.6em 0 0.025em,
-            -3.3em 3.2em, -4.65em 1.2em 0 0.045em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
-            0.4em -2.8em, 1.85em -2em, 2.55em -0.4em, 2.1em 1.3em, 0.5em 2.75em,
-            -0.95em 2.35em, -2.3em 1em, -2.6em -0.65em, -1.75em -1.85em;
-        animation: new-year-burst 5s ease-out var(--delay) infinite both;
-    }
-    .new-year-firework::after {
-        height: 2.4em;
-        background: linear-gradient(#fff6e7, currentColor 32%, transparent);
-        animation: new-year-launch 5s ease-out var(--delay) infinite both;
-    }
-    @keyframes new-year-launch {
-        0% {opacity: 0; transform: translateY(6em) scaleY(0.55);}
-        3% {opacity: 1;}
-        11% {opacity: 1; transform: translateY(0);}
-        15%, 100% {opacity: 0; transform: translateY(-0.4em) scaleY(0.3);}
-    }
-    @keyframes new-year-burst {
-        0%, 11% {opacity: 0; transform: scale(0.12);}
-        16% {opacity: 1; transform: scale(0.52);}
-        34% {opacity: 0.9; transform: translateY(0.2em) scale(0.98);}
-        59%, 100% {opacity: 0; transform: translateY(1.45em) scale(1.14);}
-    }
-    .new-year-motion-control {
-        position: absolute;
-        inset-inline-end: 0.8rem;
-        bottom: 0.65rem;
-        z-index: 1;
-        display: flex;
-        align-items: center;
-        gap: 0.35rem;
-        padding: 0.2rem 0.45rem;
-        border-radius: 6px;
-        background: #21182c;
-        color: #f3eaf8;
-        font-size: 0.75rem;
-        cursor: pointer;
-    }
-    .new-year-motion-control input {margin: 0; accent-color: var(--new-year-gold);}
-    .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::before,
-    .new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::after {
-        animation-play-state: paused;
-    }
-    @media (max-width: 640px) {
-        .new-year-banner {min-height: 9rem;}
-        .new-year-fireworks {inset-inline-start: 46%;}
-        .new-year-firework {font-size: 0.65rem;}
-    }
-    @media (prefers-reduced-motion: reduce) {
-        .new-year-motion-control {display: none;}
-        .new-year-firework::before {animation: none; opacity: 0.46;}
-        .new-year-firework::after {animation: none; opacity: 0;}
-    }
-    .st-key-upload_database_card, .st-key-upload_files_card {
-        background: #1b1728; border: 1px solid #40334e; border-radius: 16px;
-    }
-    [data-testid="stFileUploaderDropzone"] {
-        background: #251e34; border: 1px dashed #69567b; border-radius: 12px;
-    }
-    .st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div > span:last-child {
-        display: none;
-    }
-    .st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div::after {
-        content: "XLSX, XLSM, CSV"; color: #a8b6c9; font-size: 0.875rem;
-    }
-    [data-testid="stMetricValue"] {font-size: 1.8rem;}
-    [data-testid="stBaseButton-primary"] {
-        background: var(--new-year-gold); color: #2a1931; border-color: var(--new-year-gold);
-        border-radius: 10px; font-weight: 600;
-    }
-    [data-testid="stBaseButton-primary"] p {color: inherit;}
-    [data-testid="stBaseButton-primary"]:not(:disabled):hover {
-        background: #ffe7b6; color: #2a1931; border-color: #ffe7b6;
-    }
-    [data-testid="stBaseButton-primary"]:disabled {
-        background: #251e34; border-color: #40334e; color: #aa9bb9;
-    }
-    [data-testid="stBaseButton-secondary"] {
-        background: #2b223a; border-color: #5c486b; color: #f3eaf8; border-radius: 10px;
-    }
-    [data-testid="stBaseButton-secondary"]:not(:disabled):hover {
-        border-color: var(--new-year-gold); color: var(--new-year-gold);
-    }
-    .result-overview {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; margin: 8px 0 12px;}
-    .result-panel {min-width: 0; border: 1px solid #29374b; border-radius: 12px; overflow-x: auto; background: #111a27;}
-    .result-panel h4 {font-size: 16px; margin: 0; padding: 12px 14px; background: #172334;}
-    .result-table {border-collapse: collapse; width: 100%; font-size: 15px; line-height: 1.4;}
-    .result-table th {padding: 9px 10px; color: #a6b7cc; font-size: 13px; text-align: left; font-weight: 600; background: #131e2c;}
-    .result-table td {padding: 9px 10px; border-top: 1px solid #243247; vertical-align: top; overflow-wrap: anywhere;}
-    .result-table .result-number {white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums;}
-    .result-table .result-key {font-variant-numeric: tabular-nums;}
-    .result-table .result-issue {overflow-wrap: normal;}
-    .result-table .result-file {min-width: 120px;}
-    .result-table .result-detail {min-width: 180px;}
-    .result-difference + .result-difference {border-top: 1px solid #35445b; margin-top: 8px; padding-top: 8px;}
-    .result-value {display: grid; grid-template-columns: 5rem minmax(0, 1fr); gap: 8px;}
-    .result-value + .result-value {margin-top: 4px;}
-    .result-value-label {color: #a6b7cc; font-size: 12px; padding-top: 2px;}
-    .result-value-text {min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap;}
-    .result-table small {display: block; color: #a6b7cc; font-size: 12px;}
-    .result-status {font-size: 12px; font-weight: 700; white-space: nowrap;}
-    .result-status.pass {color: #5eead4;}
-    .result-status.review {color: #fbbf24;}
-    .result-status.error {color: #fda4af;}
-    .result-note {padding: 10px 14px; margin: 0; color: #a6b7cc; font-size: 12px; line-height: 1.4;}
-    @media (max-width: 1000px) {.result-overview {grid-template-columns: minmax(0, 1fr);}}
-    @media (max-width: 600px) {
-        .result-issues, .result-issues tbody {display: block;}
-        .result-issues thead {display: none;}
-        .result-issues tbody tr {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-top: 1px solid #243247;}
-        .result-issues td {display: block; min-width: 0; border: 0;}
-        .result-issues td::before {content: attr(data-label); display: block; color: #a6b7cc; font-size: 12px; margin-bottom: 4px;}
-        .result-issues .result-detail {grid-column: 1 / -1; min-width: 0;}
-    }
-</style>
-""", unsafe_allow_html=True)
-
-
 def result_overview_html(run, issue_limit=12):
     """A compact, escaped overview of every comparison and the first row issues."""
     multiple_databases = len(run.databases) > 1
@@ -344,14 +172,17 @@ def result_overview_html(run, issue_limit=12):
     issue_header = '<th>File #</th><th>Row</th><th>Lookup value</th><th>Issue</th>' + ('<th>Details</th>' if show_details else '')
     no_issues = ("No rows need review." if any(result.match_any_field and result.differences for result in run.all_results)
                  else "No issues in the compared fields.")
-    issue_body = (f'<table class="result-table result-issues"><thead><tr>{issue_header}</tr></thead><tbody>{"".join(issue_rows)}</tbody></table>'
+    issue_body = (f'<table class="result-table result-issues" aria-labelledby="issues-across-files">'
+                  f'<thead><tr>{issue_header}</tr></thead><tbody>{"".join(issue_rows)}</tbody></table>'
                   if issues else f'<p class="result-note">{no_issues}</p>')
     if len(visible) < len(issues):
         issue_body += (f'<p class="result-note">Showing {len(visible):,} of {len(issues):,} issue entries. '
                        'Full details are in the Excel report.</p>')
-    return ('<div class="result-overview"><section class="result-panel"><h4>File overview</h4>'
-            '<table class="result-table"><thead><tr><th>#</th><th>File</th><th>Matched</th><th>Review</th><th>Result</th></tr></thead>'
-            f'<tbody>{"".join(files)}</tbody></table></section><section class="result-panel"><h4>Issues across files</h4>{issue_body}</section></div>')
+    return ('<div class="result-overview"><section class="result-panel"><h4 id="file-overview">File overview</h4>'
+            '<table class="result-table result-files" aria-labelledby="file-overview"><thead><tr>'
+            '<th>#</th><th>File</th><th>Matched</th><th>Review</th><th>Result</th></tr></thead>'
+            f'<tbody>{"".join(files)}</tbody></table></section><section class="result-panel">'
+            f'<h4 id="issues-across-files">Issues across files</h4>{issue_body}</section></div>')
 
 
 def render_file_details(result, run, index):
@@ -470,12 +301,15 @@ def render_results(run):
     multiple_databases = len(run.databases) > 1
     if not run.options.manual:
         st.markdown('<style>.st-key-check_preparation {display: none;}</style>', unsafe_allow_html=True)
-    heading, screenshot, download = st.columns([2, 1, 1], vertical_alignment="center")
-    with heading:
-        st.subheader("Check results")
-    with screenshot:
-        screenshot_view = st.toggle("Screenshot view", key="screenshot_view",
-                                    help="Hide uploads and file details for a compact screenshot. Turn off to return to the full view.")
+    with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", key="result_toolbar"):
+        st.subheader("Check results", width="content")
+        with st.container(horizontal=True, vertical_alignment="center", width="content"):
+            screenshot_view = st.toggle("Screenshot view", key="screenshot_view",
+                                        help="Hide uploads and file details for a compact screenshot. Turn off to return to the full view.")
+            report_data = (lambda: run.report) if run.options.manual else run.report
+            st.download_button("Download Excel report", data=report_data, file_name="CHCODE_check_report.xlsx",
+                               mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                               key="download_report", icon=":material/download:", type="secondary", on_click="ignore")
     if screenshot_view:
         st.markdown("""<style>
         .st-key-check_setup, .st-key-result_details, .st-key-result_divider {display: none !important;}
@@ -483,20 +317,15 @@ def render_results(run):
         .stMainBlockContainer {max-width: none !important; padding: .5rem 1rem 1rem !important;}
         .stMainBlockContainer > [data-testid="stVerticalBlock"] {gap: .6rem !important;}
         </style>""", unsafe_allow_html=True)
-    with download:
-        report_data = (lambda: run.report) if run.options.manual else run.report
-        st.download_button("Download Excel report", data=report_data, file_name="CHCODE_check_report.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                           key="download_report", type="secondary", on_click="ignore", width="stretch")
-    columns = st.columns(3)
     labels = (["Database comparisons", "Rows matching all", "Comparisons to review"] if multiple_databases
               else ["Files checked", "Rows matched", "Files to review"])
     if run.cms_results:
         labels = ["Comparisons", "Rows matching all databases" if multiple_databases else "Matches across checks",
                   "Comparisons to review"]
-    for column, label, value in zip(columns, labels,
-                                    [len(results), run.matched_in_all if multiple_databases else matched, review_count]):
-        column.metric(label, f"{value:,}")
+    with st.container(key="result_metrics"):
+        for column, label, value in zip(st.columns(3), labels,
+                                        [len(results), run.matched_in_all if multiple_databases else matched, review_count]):
+            column.metric(label, f"{value:,}")
     for note in dict.fromkeys(note for result in results for note in result.validation_notes):
         if note.startswith("CIMB email check:"):
             st.info(note)
@@ -750,42 +579,52 @@ def detect_cms_layout(files, file_sheets, signature):
     return cms_files
 
 
-def main():
-    st.set_page_config(page_title="File Checker", page_icon=":material/fact_check:", layout="wide", initial_sidebar_state="collapsed")
-    apply_style()
-    with st.container(key="check_setup"):
-        st.markdown("""
+def render_banner():
+    artwork = b64encode((APP_DIR / "assets" / "new-year-2027-fireworks.webp").read_bytes()).decode("ascii")
+    st.html(f"""
 <header class="new-year-banner">
+    <img class="new-year-art" src="data:image/webp;base64,{artwork}" alt="">
     <div class="new-year-title">
-        <p class="new-year-greeting">Happy New Year 2027</p>
         <h1>File checker</h1>
+        <p class="new-year-description">Compare Excel and CSV files with your reference databases.</p>
     </div>
+    <p class="new-year-celebration">
+        <span class="new-year-greeting">Happy New Year</span>
+        <span class="new-year-year">2027</span>
+    </p>
     <div class="new-year-fireworks" aria-hidden="true">
-        <span class="new-year-firework"></span>
         <span class="new-year-firework"></span>
         <span class="new-year-firework"></span>
     </div>
     <label class="new-year-motion-control"><input type="checkbox">Pause fireworks</label>
 </header>
-""", unsafe_allow_html=True)
-        manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode") == "Manual"
+""")
+
+
+def main():
+    st.set_page_config(page_title="File Checker", page_icon=":material/fact_check:", layout="wide", initial_sidebar_state="collapsed")
+    st.html(APP_DIR / "streamlit_ui.css")
+    with st.container(key="check_setup"):
+        render_banner()
+        with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center", key="mode_picker"):
+            manual = st.radio("Check mode", ("Automatic", "Manual"), horizontal=True, key="check_mode", width="content") == "Manual"
+            st.caption("Choose worksheets, lookup columns and fields." if manual else "Detect worksheets, lookup columns and fields.",
+                       width="content")
         epoch = st.session_state.get("upload_epoch", 0)
         left, right = st.columns(2)
         with left:
-            with st.container(border=True, key="upload_database_card"):
-                st.subheader("1. Add your databases")
+            with st.container(key="upload_database_card"):
+                st.html('<h2 class="upload-card-heading"><span aria-hidden="true">database</span>Add your databases</h2>')
+                st.caption("Reference files to compare against.")
                 database_files = st.file_uploader("Database files", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
                                                  key=f"database_upload_{epoch}", label_visibility="collapsed")
         with right:
-            with st.container(border=True, key="upload_files_card"):
-                st.subheader("2. Add files to check")
+            with st.container(key="upload_files_card"):
+                st.html('<h2 class="upload-card-heading"><span aria-hidden="true">upload_file</span>Add files to check</h2>')
+                st.caption("Campaign files or exports to validate.")
                 uploaded_files = st.file_uploader("Files to check", type=["xlsx", "xlsm", "csv"], accept_multiple_files=True,
                                                   key=f"files_upload_{epoch}", max_upload_size=200,
                                                   label_visibility="collapsed")
-        with st.container(horizontal=True, horizontal_alignment="right", key="upload_actions"):
-            st.button("Clear files", key="clear_files", on_click=clear_files, icon=":material/delete_sweep:",
-                      disabled=not (database_files or uploaded_files),
-                      help="Remove all uploaded databases, files to check, and their results.")
         # Accept a single file object as well as Streamlit's multiple-upload list.
         if database_files is None:
             database_files = []
@@ -827,11 +666,12 @@ def main():
         cms_signature = None
         database_sheets = file_sheets = ()
         if not manual:
-            left, right = st.columns(2)
-            with left:
-                database_sheets = select_automatic_sheets(readable[:database_count], "database", metadata)
-            with right:
-                file_sheets = select_automatic_sheets(readable[database_count:], "file", metadata)
+            if readable:
+                left, right = st.columns(2)
+                with left:
+                    database_sheets = select_automatic_sheets(readable[:database_count], "database", metadata)
+                with right:
+                    file_sheets = select_automatic_sheets(readable[database_count:], "file", metadata)
             cms_signature = (AUTO_DETECTION_VERSION, file_fingerprints, file_sheets)
             if st.session_state.get("cms_detection_signature") == cms_signature:
                 cms_files = st.session_state.cms_files
@@ -882,12 +722,6 @@ def main():
                     st.warning("The CMS agent reference is unavailable.")
                 elif cms_ready:
                     st.caption(f"CMS agent reference unlocked. {len(cms_files)} file(s) have a CMS check.")
-            if not manual and not database_uploads and not cms_files:
-                st.caption("Add a database and your files to get started. Excel and CSV are supported.")
-            elif not manual and not database_uploads and len(cms_files) < len(file_uploads):
-                st.caption("Add a database to check files without a CMS header.")
-            elif not manual and database_uploads and not file_uploads:
-                st.caption("Add at least one file to check.")
 
         ready = (bool(preparations and all(item.database and not item.database_error for item in preparations))
                  or automatic_pending or (not database_uploads and bool(cms_pending or (cms_ready and cms_files))))
@@ -896,7 +730,23 @@ def main():
                           for check in preparations) if ready else None
         if st.session_state.get("check_run") and st.session_state.get("check_signature") != signature:
             reset_results()
-        check_clicked = st.button("3. Check files", type="primary", key="run_check", disabled=not ready, width="stretch") and ready
+        guidance = None
+        if not manual and not database_uploads and not cms_files:
+            guidance = "Add a database and your files to get started."
+        elif not manual and not database_uploads and len(cms_files) < len(file_uploads):
+            guidance = "Add a database to check files without a CMS header."
+        elif not manual and database_uploads and not file_uploads:
+            guidance = "Add at least one file to check."
+        with st.container(horizontal=True, horizontal_alignment="distribute" if guidance else "right",
+                          vertical_alignment="center", key="check_actions"):
+            if guidance:
+                st.caption(guidance, width="content")
+            with st.container(horizontal=True, width="content"):
+                st.button("Clear files", key="clear_files", on_click=clear_files, icon=":material/delete_sweep:",
+                          disabled=not (database_files or uploaded_files),
+                          help="Remove all uploaded databases, files to check, and their results.")
+                check_clicked = st.button("Check files", type="primary", key="run_check", disabled=not ready,
+                                          icon=":material/fact_check:") and ready
         if preview or (check_clicked and (automatic_pending or cms_pending)):
             if automatic_pending:
                 preparations = detect_automatic_layout(database_uploads, file_uploads, database_sheets, file_sheets)

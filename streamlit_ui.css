@@ -1,0 +1,453 @@
+:root {
+    color-scheme: dark;
+    --page: #0b101a;
+    --surface: #111927;
+    --raised: #192335;
+    --inset: #0e1522;
+    --line: #2e3b50;
+    --foreground: #f6f4f0;
+    --muted: #b6c2d4;
+    --gold: #f4cd90;
+    --gold-light: #ffe7ba;
+    --green: #a3e0d0;
+    --rose: #ffb0c0;
+}
+
+.stApp {
+    background: radial-gradient(ellipse 64rem 30rem at 50% 0%, #17253c, transparent), var(--page);
+}
+[data-testid="stHeader"] {background: transparent;}
+.stMainBlockContainer {width: 100%; max-width: none; padding: 4rem clamp(1rem, 3vw, 2.75rem) 3rem;}
+.st-key-check_setup {width: min(100%, 73.5rem); margin-inline: auto; gap: 1rem;}
+.st-key-check_setup > [data-testid="stLayoutWrapper"]:has(> .st-key-check_preparation:empty) {display: none;}
+
+.new-year-banner {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(1rem, 3vw, 2.5rem);
+    min-height: 17rem;
+    padding: 2.5rem clamp(1.5rem, 4.8vw, 4rem);
+    border: 1px solid #665544;
+    border-radius: 1.2rem;
+    background: #10192a;
+    box-shadow: 0 1.4rem 3rem -1.9rem #03060de6;
+}
+.new-year-art, .new-year-banner::after {
+    position: absolute;
+    inset: 0 0 auto auto;
+    width: 66%;
+    height: 100%;
+    z-index: -1;
+}
+.new-year-art {object-fit: cover; object-position: center;}
+.new-year-banner::after {
+    content: "";
+    background:
+        linear-gradient(90deg, #10192a, #10192a00 36%),
+        radial-gradient(ellipse at 58% 50%, #0b1422a8, transparent 65%),
+        linear-gradient(0deg, #0e1729ad, transparent 35%);
+}
+.new-year-title::before {
+    content: "";
+    display: block;
+    width: 2.75rem;
+    height: 2px;
+    margin-bottom: 1.05rem;
+    background: linear-gradient(90deg, var(--gold), #f4cd9033);
+}
+.new-year-title h1 {
+    margin: 0;
+    padding: 0;
+    color: #fff6eb;
+    font-size: clamp(2.5rem, 5vw, 4.25rem);
+    line-height: 1.02;
+    letter-spacing: -.05em;
+}
+.new-year-title .new-year-description {
+    max-width: 21rem;
+    margin: .85rem 0 0;
+    color: var(--muted);
+    font-size: 1.06rem;
+    line-height: 1.5;
+}
+.new-year-banner .new-year-celebration {
+    display: grid;
+    justify-items: center;
+    justify-self: center;
+    gap: .48rem;
+    margin: 0;
+    color: var(--gold-light);
+    text-align: center;
+    text-shadow: 0 2px 16px #0b1422, 0 0 2.25rem #e6a55055;
+}
+.new-year-greeting {
+    font-size: clamp(.7rem, 1.25vw, .85rem);
+    font-weight: 700;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+}
+.new-year-year {
+    color: #ffdda6;
+    font-family: "Palatino Linotype", "Book Antiqua", Georgia, serif;
+    font-size: clamp(4.6rem, 9.8vw, 7.9rem);
+    font-weight: 400;
+    font-variant-numeric: lining-nums;
+    line-height: .9;
+    letter-spacing: -.055em;
+    padding-inline-end: .055em;
+}
+.new-year-fireworks {
+    position: absolute;
+    z-index: -1;
+    inset: 0 0 0 43%;
+    pointer-events: none;
+}
+.new-year-firework {position: absolute; font-size: clamp(.48rem, 1vw, .77rem);}
+.new-year-firework:nth-child(1) {left: 15%; top: 69%; color: var(--green); --delay: .65s;}
+.new-year-firework:nth-child(2) {left: 87%; top: 32%; color: var(--gold); --delay: 3.9s;}
+.new-year-firework::before, .new-year-firework::after {
+    content: "";
+    position: absolute;
+    width: 0.19em;
+    border-radius: 50%;
+    filter: drop-shadow(0 0 0.34em currentColor);
+}
+.new-year-firework::before {
+    height: 0.19em;
+    box-shadow:
+        0 -4.7em 0 .05em, 2.1em -4em, 3.9em -2.5em 0 .05em, 4.7em -.65em,
+        4.4em 1.65em, 3em 3.45em 0 .04em, 1em 4.3em, -1.2em 4.6em 0 .025em,
+        -3.3em 3.2em, -4.65em 1.2em 0 .045em, -4.4em -1em, -3.6em -3em, -1.8em -4.1em,
+        .4em -2.8em, 1.85em -2em, 2.55em -.4em, 2.1em 1.3em, .5em 2.75em,
+        -.95em 2.35em, -2.3em 1em, -2.6em -.65em, -1.75em -1.85em;
+    animation: new-year-burst 8s ease-out var(--delay) infinite both;
+}
+.new-year-firework::after {
+    height: 2.4em;
+    background: linear-gradient(#fff6e7, currentColor 32%, transparent);
+    animation: new-year-launch 8s ease-out var(--delay) infinite both;
+}
+@keyframes new-year-launch {
+    0% {opacity: 0; transform: translateY(6em) scaleY(.55);}
+    3% {opacity: .8;}
+    11% {opacity: .8; transform: translateY(0);}
+    15%, 100% {opacity: 0; transform: translateY(-.4em) scaleY(.3);}
+}
+@keyframes new-year-burst {
+    0%, 11% {opacity: 0; transform: scale(.12);}
+    17% {opacity: .76; transform: scale(.52);}
+    32% {opacity: .5; transform: translateY(.2em) scale(.98);}
+    54%, 100% {opacity: 0; transform: translateY(1.45em) scale(1.14);}
+}
+.new-year-motion-control {
+    position: absolute;
+    right: 1rem;
+    bottom: 1rem;
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    min-height: 2rem;
+    padding: .32rem .64rem;
+    border: 1px solid #687387;
+    border-radius: 2rem;
+    background: #0e1522f2;
+    color: var(--foreground);
+    font-size: .78rem;
+    cursor: pointer;
+}
+.new-year-motion-control:hover {border-color: var(--gold);}
+.new-year-motion-control:has(input:focus-visible) {outline: 2px solid var(--gold-light); outline-offset: 3px;}
+.new-year-motion-control input {margin: 0; accent-color: var(--gold); cursor: inherit;}
+.new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::before,
+.new-year-banner:has(.new-year-motion-control input:checked) .new-year-firework::after {
+    animation-play-state: paused;
+}
+.st-key-mode_picker, .st-key-check_actions {
+    padding: .65rem .9rem;
+    border: 1px solid var(--line);
+    border-radius: .85rem;
+    background: var(--surface);
+}
+.st-key-mode_picker [data-testid="stRadio"] {display: flex; align-items: center; gap: .8rem;}
+.st-key-mode_picker [data-testid="stWidgetLabel"] {margin: 0;}
+.st-key-mode_picker [data-testid="stWidgetLabel"] p {font-weight: 700; white-space: nowrap;}
+.st-key-mode_picker [role="radiogroup"] {
+    flex-wrap: nowrap;
+    gap: .25rem;
+    padding: .22rem;
+    border: 1px solid var(--line);
+    border-radius: .66rem;
+    background: var(--inset);
+}
+.st-key-mode_picker [role="radiogroup"] label {
+    margin: 0;
+    padding: .19rem .6rem;
+    border: 1px solid transparent;
+    border-radius: .45rem;
+}
+.st-key-mode_picker [role="radiogroup"] label:has(input:checked) {
+    border-color: #796247;
+    background: #302b29;
+}
+.st-key-mode_picker [role="radiogroup"] label:has(input:checked) p {color: var(--gold-light);}
+.st-key-mode_picker [role="radiogroup"] label:has(input:focus-visible) {outline: 2px solid var(--gold-light);}
+.st-key-check_setup [data-testid="stCaptionContainer"] {opacity: 1;}
+.st-key-mode_picker [data-testid="stCaptionContainer"] p,
+.st-key-check_actions [data-testid="stCaptionContainer"] p {color: var(--muted);}
+
+.st-key-upload_database_card, .st-key-upload_files_card {
+    height: 100%;
+    padding: 1.05rem;
+    border: 1px solid var(--line);
+    border-radius: 1rem;
+    background: radial-gradient(ellipse at 0 0, var(--card-glow), transparent 65%), var(--surface);
+    gap: .38rem;
+}
+.st-key-upload_database_card {--card-glow: #d8a46a17;}
+.st-key-upload_files_card {--card-glow: #60b3b31a;}
+.stApp .upload-card-heading {
+    display: flex;
+    align-items: center;
+    gap: .7rem;
+    padding: 0;
+    margin: 0;
+    color: var(--foreground);
+    font-size: 1.2rem;
+    letter-spacing: -.022em;
+}
+.upload-card-heading span {
+    display: grid;
+    place-items: center;
+    width: 2.2rem;
+    height: 2.2rem;
+    border: 1px solid #725b44;
+    border-radius: .65rem;
+    background: #382f29;
+    color: var(--gold);
+    flex: none;
+    font-family: "Material Symbols Rounded";
+    font-size: 1.22rem;
+    font-weight: normal;
+    font-feature-settings: "liga";
+    letter-spacing: normal;
+    line-height: 1;
+    white-space: nowrap;
+}
+.st-key-upload_files_card .upload-card-heading span {
+    border-color: #426569;
+    background: #20363c;
+    color: var(--green);
+}
+.st-key-upload_database_card [data-testid="stCaptionContainer"] p,
+.st-key-upload_files_card [data-testid="stCaptionContainer"] p {color: var(--muted);}
+.st-key-upload_database_card [data-testid="stFileUploader"],
+.st-key-upload_files_card [data-testid="stFileUploader"] {padding-top: .28rem;}
+[data-testid="stFileUploaderDropzone"] {
+    min-height: 4.6rem;
+    background: var(--inset);
+    border: 1px dashed #546478;
+    border-radius: .75rem;
+}
+[data-testid="stFileUploaderDropzone"]:hover,
+[data-testid="stFileUploaderDropzone"]:focus-within {border-color: var(--gold); background: var(--raised);}
+.st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div > span:last-child {
+    display: none;
+}
+.st-key-upload_database_card [data-testid="stFileUploaderDropzoneInstructions"] > div::after {
+    content: "XLSX, XLSM, CSV";
+    color: var(--muted);
+    font-size: .85rem;
+}
+[data-testid="stFileUploaderFileName"] {overflow-wrap: anywhere;}
+.st-key-check_actions {min-height: 3.85rem;}
+.st-key-run_check button {min-width: 9.3rem;}
+
+[data-testid="stBaseButton-primary"], [data-testid="stBaseButton-secondary"] {
+    min-height: 2.45rem;
+    border-radius: .65rem;
+    font-weight: 600;
+}
+[data-testid="stBaseButton-primary"] {
+    background: var(--gold);
+    color: #221b16;
+    border-color: var(--gold);
+    box-shadow: 0 .4rem .8rem -.55rem #eabb7f;
+}
+[data-testid="stBaseButton-primary"] p {color: inherit;}
+[data-testid="stBaseButton-primary"]:not(:disabled):hover {
+    background: var(--gold-light);
+    color: #221b16;
+    border-color: var(--gold-light);
+}
+[data-testid="stBaseButton-primary"]:disabled {
+    background: #233045;
+    border-color: #3b4b62;
+    color: #a2aec0;
+    box-shadow: none;
+}
+[data-testid="stBaseButton-secondary"] {background: var(--raised); border-color: #4a5b72; color: var(--foreground);}
+[data-testid="stBaseButton-secondary"]:not(:disabled):hover {border-color: var(--gold); color: var(--gold);}
+[data-testid="stBaseButton-primary"]:focus-visible, [data-testid="stBaseButton-secondary"]:focus-visible {
+    outline: 2px solid var(--gold-light);
+    outline-offset: 3px;
+}
+
+.st-key-result_divider hr {border-color: var(--line);}
+.st-key-result_toolbar h2, .st-key-result_toolbar h3 {
+    padding: 0;
+    color: var(--foreground);
+    font-size: 1.65rem;
+    letter-spacing: -.035em;
+}
+.st-key-result_metrics [data-testid="stHorizontalBlock"] {align-items: stretch;}
+.st-key-result_metrics [data-testid="stColumn"] > [data-testid="stVerticalBlock"],
+.st-key-result_metrics [data-testid="stColumn"] [data-testid="stElementContainer"] {height: 100%;}
+.st-key-result_metrics [data-testid="stMetric"] {
+    height: 100%;
+    padding: .8rem 1rem;
+    border: 1px solid var(--line);
+    border-top: 2px solid #7083a0;
+    border-radius: .82rem;
+    background: linear-gradient(145deg, var(--raised), var(--surface));
+    gap: .12rem;
+    justify-content: space-between;
+}
+.st-key-result_metrics [data-testid="stColumn"]:nth-child(2) [data-testid="stMetric"] {border-top-color: #63ac96;}
+.st-key-result_metrics [data-testid="stColumn"]:nth-child(3) [data-testid="stMetric"] {border-top-color: #cba475;}
+.st-key-result_metrics [data-testid="stMetricLabel"] {color: var(--muted); min-height: auto;}
+.st-key-result_metrics [data-testid="stMetricLabel"] p {white-space: normal; line-height: 1.22;}
+.st-key-result_metrics [data-testid="stMetricValue"] {
+    color: var(--foreground);
+    font-size: clamp(1.45rem, 2.5vw, 2.15rem);
+    font-weight: 650;
+    letter-spacing: -.035em;
+    font-variant-numeric: tabular-nums;
+}
+
+.result-overview {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.09fr);
+    align-items: start;
+    gap: 1rem;
+}
+.result-panel {
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: .9rem;
+    overflow-x: auto;
+    background: var(--surface);
+}
+.result-overview .result-panel h4 {
+    margin: 0;
+    padding: .7rem .85rem;
+    border-bottom: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--foreground);
+    font-size: 1.06rem;
+}
+.result-overview .result-table {margin: 0; border: 0; border-collapse: collapse; width: 100%; font-size: .9375rem; line-height: 1.4;}
+.result-overview .result-table th {
+    padding: .58rem .65rem;
+    border: 0;
+    color: var(--muted);
+    background: var(--inset);
+    font-size: .81rem;
+    font-weight: 650;
+    text-align: left;
+}
+.result-overview .result-table td {
+    padding: .65rem;
+    border: 0;
+    border-top: 1px solid var(--line);
+    vertical-align: top;
+    overflow-wrap: anywhere;
+}
+.result-table tbody tr:nth-child(even) {background: #151f30;}
+.result-table .result-number {white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums;}
+.result-table .result-key {font-variant-numeric: tabular-nums;}
+.result-table .result-file {width: 100%; min-width: 8rem; font-weight: 600;}
+.result-table .result-detail {min-width: 10rem;}
+.result-difference + .result-difference {border-top: 1px solid var(--line); margin-top: .45rem; padding-top: .45rem;}
+.result-value {display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: .4rem;}
+.result-value + .result-value {margin-top: .2rem;}
+.result-value-label {color: var(--muted); font-size: .78rem; padding-top: .125rem;}
+.result-value-text {min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap;}
+.result-table small {display: block; color: var(--muted); font-size: .76rem; font-weight: 400; margin-bottom: .18rem;}
+.result-status {
+    display: inline-block;
+    padding: .13rem .43rem;
+    border: 1px solid currentColor;
+    border-radius: .35rem;
+    font-size: .7rem;
+    line-height: 1.3;
+    font-weight: 700;
+    overflow-wrap: normal;
+    white-space: nowrap;
+}
+.result-status.pass {color: var(--green); background: #1e3433; border-color: #3a625a;}
+.result-status.review {color: var(--gold); background: #392d29; border-color: #654e38;}
+.result-status.error {color: var(--rose); background: #392632; border-color: #704451;}
+.result-note {padding: .7rem .85rem; margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.4;}
+.st-key-result_details [data-testid="stExpander"] details {
+    border-color: var(--line);
+    border-radius: .75rem;
+    background: var(--surface);
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 1000px) {
+    .result-overview {grid-template-columns: minmax(0, 1fr);}
+}
+@media (max-width: 650px) {
+    .stMainBlockContainer {padding-top: 4rem;}
+    .new-year-banner {grid-template-columns: minmax(0, 1fr); gap: 1.6rem; padding: 1.45rem 1.25rem 3.35rem;}
+    .new-year-art, .new-year-banner::after {inset: auto 0 0; width: 100%; height: 66%;}
+    .new-year-banner::after {
+        background: linear-gradient(#10192a, #10192a00 43%),
+            radial-gradient(ellipse at 50% 54%, #0b1422a8, transparent 70%);
+    }
+    .new-year-title::before {margin-bottom: .72rem;}
+    .new-year-title .new-year-description {max-width: 18rem; margin-top: .53rem; font-size: .96rem;}
+    .new-year-year {font-size: clamp(4.45rem, 14vw, 6rem);}
+    .new-year-fireworks {inset: 42% 0 0;}
+    .new-year-motion-control {right: .7rem; bottom: .7rem;}
+    .st-key-mode_picker, .st-key-check_actions {padding: .55rem .65rem;}
+    .st-key-mode_picker [data-testid="stRadio"] {gap: .4rem;}
+    .st-key-mode_picker [role="radiogroup"] label {padding-inline: .32rem;}
+    .st-key-result_metrics [data-testid="stHorizontalBlock"] {flex-wrap: nowrap; gap: .45rem;}
+    .st-key-result_metrics [data-testid="stColumn"] {min-width: 0 !important; flex: 1 1 0 !important;}
+    .st-key-result_metrics [data-testid="stMetric"] {padding: .5rem;}
+    .st-key-result_metrics [data-testid="stMetricLabel"] p {font-size: .78rem;}
+    .result-overview .result-table th, .result-overview .result-table td {padding-inline: .4rem;}
+    .result-table .result-file, .result-table .result-detail {min-width: 0;}
+    .result-files .result-status {max-width: 100%; white-space: normal;}
+    .result-issues, .result-issues tbody {display: block;}
+    .result-issues thead {display: none;}
+    .result-issues tbody tr {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        border-top: 1px solid var(--line);
+        padding: .3rem .38rem;
+    }
+    .result-overview .result-issues td {display: block; min-width: 0; border: 0; padding-block: .32rem;}
+    .result-issues td::before {
+        content: attr(data-label);
+        display: block;
+        color: var(--muted);
+        font-size: .77rem;
+        margin-bottom: .15rem;
+    }
+    .result-issues .result-detail {grid-column: 1 / -1;}
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .new-year-motion-control, .new-year-fireworks {display: none;}
+    .new-year-firework::before, .new-year-firework::after {animation: none;}
+}
+@media (max-width: 650px) and (prefers-reduced-motion: reduce) {
+    .new-year-banner {padding-bottom: 1.5rem;}
+}

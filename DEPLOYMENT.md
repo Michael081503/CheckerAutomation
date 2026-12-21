@@ -8,6 +8,9 @@ Keep this layout at the root of the repository:
 
 ```text
 streamlit_app.py
+streamlit_ui.css
+assets/
+    new-year-2027-fireworks.webp
 web_checker.py
 checker.py
 auto_match.py
@@ -20,7 +23,7 @@ DEPLOYMENT.md
     config.toml
 ```
 
-Every deployment bundle, including `artifacts/streamlit-cloud-ready.zip` if provided, must contain `auto_match.py` and `cms_checker.py` alongside the other Python files above. `web_checker.py` imports them at startup. Extract a ZIP before adding its files to GitHub; Streamlit deploys from the repository, not directly from the ZIP. Local desktop files and tests are optional for deployment.
+Include the stylesheet and banner artwork at the paths shown above. Every deployment bundle, including `artifacts/streamlit-cloud-ready.zip` if provided, must contain `auto_match.py` and `cms_checker.py` alongside the other Python files above. `web_checker.py` imports them at startup. Extract a ZIP before adding its files to GitHub; Streamlit deploys from the repository, not directly from the ZIP. Local desktop files and tests are optional for deployment.
 
 | File | Purpose |
 | --- | --- |

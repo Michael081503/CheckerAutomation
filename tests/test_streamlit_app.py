@@ -290,6 +290,29 @@ class StreamlitAppTests(unittest.TestCase):
         self.app.button(key="run_check").click().run()
         self.assertEqual(self.app.session_state["check_run"].results[0].source.column, "primary_key")
 
+    def test_theme_switch_preserves_results_and_clear_preserves_theme(self):
+        self.run_check()
+        result = self.app.session_state["check_run"]
+        switch = self.app.button(key="switch_theme")
+        self.assertEqual(switch.label, "Switch to Marvel Doom")
+        self.assertTrue(any('class="checker-banner new-year-banner"' in item.proto.body
+                            for item in self.app.get("html")))
+
+        switch.click().run()
+        self.assertFalse(self.app.exception)
+        self.assertIs(self.app.session_state["check_run"], result)
+        self.assertEqual(self.app.button(key="switch_theme").label, "Switch to New Year")
+        self.assertTrue(any('class="checker-banner doom-banner"' in item.proto.body for item in self.app.get("html")))
+
+        self.app.button(key="clear_files").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertNotIn("check_run", self.app.session_state)
+        self.assertEqual(self.app.button(key="switch_theme").label, "Switch to New Year")
+
+        self.app.button(key="switch_theme").click().run()
+        self.assertFalse(self.app.exception)
+        self.assertEqual(self.app.button(key="switch_theme").label, "Switch to Marvel Doom")
+
     def test_clear_removes_uploads_results_and_detection(self):
         self.run_check()
         clear = self.app.button(key="clear_files")

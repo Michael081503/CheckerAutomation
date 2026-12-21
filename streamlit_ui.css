@@ -13,15 +13,34 @@
     --rose: #ffb0c0;
 }
 
+:root:has(.doom-banner) {
+    --page: #0a120e;
+    --page-glow: #1f3929;
+    --surface: #121e17;
+    --raised: #1c2b21;
+    --inset: #0d1711;
+    --line: #354b3c;
+    --foreground: #edf3e9;
+    --muted: #b9c9ba;
+    --gold: #c9e69a;
+    --gold-light: #e2f6bc;
+    --green: #9ce0bc;
+    --selection-line: #6e8657;
+    --selection-fill: #263923;
+    --widget-line: #4f6857;
+    --disabled-text: #aab9aa;
+    --striped-row: #16241b;
+}
+
 .stApp {
-    background: radial-gradient(ellipse max(64rem, 60vw) 32rem at 50% 0%, #17253c, transparent), var(--page);
+    background: radial-gradient(ellipse max(64rem, 60vw) 32rem at 50% 0%, var(--page-glow, #17253c), transparent), var(--page);
 }
 [data-testid="stHeader"] {background: transparent;}
 .stMainBlockContainer {width: 100%; max-width: none; padding: 4rem clamp(1rem, 3vw, 2.75rem) 3rem;}
 .st-key-check_setup {width: 100%; gap: 1rem;}
 .st-key-check_setup > [data-testid="stLayoutWrapper"]:has(> .st-key-check_preparation:empty) {display: none;}
 
-.new-year-banner {
+.checker-banner {
     position: relative;
     isolation: isolate;
     overflow: hidden;
@@ -31,11 +50,11 @@
     gap: clamp(1rem, 3vw, 2.5rem);
     min-height: clamp(17rem, 18vw, 22rem);
     padding: 2.5rem clamp(1.5rem, 4.8vw, 4rem);
-    border: 1px solid #665544;
+    border: 1px solid;
     border-radius: 1.2rem;
-    background: #10192a;
     box-shadow: 0 1.4rem 3rem -1.9rem #03060de6;
 }
+.new-year-banner {border-color: #665544; background: #10192a;}
 .new-year-art, .new-year-banner::after {
     position: absolute;
     inset: 0 0 auto auto;
@@ -43,7 +62,7 @@
     height: 100%;
     z-index: -1;
 }
-.new-year-art {object-fit: cover; object-position: center;}
+.new-year-art {object-fit: cover; object-position: right 20%;}
 .new-year-banner::after {
     content: "";
     background:
@@ -51,7 +70,7 @@
         radial-gradient(ellipse at 58% 50%, #0b1422a8, transparent 65%),
         linear-gradient(0deg, #0e1729ad, transparent 35%);
 }
-.new-year-title::before {
+.new-year-banner .checker-banner-title::before {
     content: "";
     display: block;
     width: 2.75rem;
@@ -59,7 +78,7 @@
     margin-bottom: 1.05rem;
     background: linear-gradient(90deg, var(--gold), #f4cd9033);
 }
-.new-year-title h1 {
+.checker-banner-title h1 {
     margin: 0;
     padding: 0;
     color: #fff6eb;
@@ -67,7 +86,7 @@
     line-height: 1.02;
     letter-spacing: -.05em;
 }
-.new-year-title .new-year-description {
+.checker-banner-title .checker-banner-description {
     max-width: 21rem;
     margin: .85rem 0 0;
     color: var(--muted);
@@ -100,6 +119,7 @@
     letter-spacing: -.055em;
     padding-inline-end: .055em;
 }
+
 .new-year-fireworks {
     position: absolute;
     z-index: -1;
@@ -174,6 +194,76 @@
     opacity: .9 !important;
     transform: none !important;
 }
+
+.doom-banner {
+    border-color: #5c755d;
+    background:
+        radial-gradient(ellipse at 74% 48%, #36563b, transparent 58%),
+        linear-gradient(125deg, #0e1912, #182b1f);
+}
+.doom-banner .checker-banner-title h1 {color: var(--foreground);}
+.doom-banner .doom-theme-name {
+    margin: 0 0 .85rem;
+    color: var(--gold);
+    font-size: .82rem;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+}
+.doom-crest {
+    position: relative;
+    display: grid;
+    place-items: center;
+    justify-self: center;
+    width: clamp(10rem, 18vw, 16rem);
+    aspect-ratio: 1.2;
+    background: radial-gradient(ellipse, #a6c2833b, transparent 71%);
+}
+.doom-crest::before, .doom-crest::after {
+    content: "";
+    position: absolute;
+    left: 50%;
+    width: 77%;
+    aspect-ratio: 1;
+    transform: translateX(-50%) rotate(45deg);
+    border: 1px solid #9ab78658;
+}
+.doom-crest::after {width: 67%; border-color: #91aa6e48;}
+.doom-hood {
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 72%;
+    aspect-ratio: 1.04;
+    clip-path: polygon(50% 0, 79% 15%, 91% 41%, 100% 82%, 77% 97%, 50% 91%, 23% 97%, 0 82%, 9% 41%, 21% 15%);
+    background:
+        linear-gradient(128deg, transparent 17%, #c2d7a62b 32%, transparent 45%),
+        conic-gradient(from 0deg at 50% 52%, #658662, #283e29, #0b140f, #1c3022, #537454, #658662);
+}
+.doom-mask {
+    position: relative;
+    width: 59%;
+    aspect-ratio: .83;
+    clip-path: polygon(50% 0, 85% 16%, 100% 39%, 88% 77%, 66% 96%, 34% 96%, 12% 77%, 0 39%, 15% 16%);
+    background:
+        linear-gradient(108deg, #131c18 0%, transparent 24%, #eff4eb59 36%, transparent 46%),
+        linear-gradient(90deg, #637069, #bfcbbf 37%, #dce4db 50%, #68766d 51%, #adb9ac 74%, #303f35);
+    filter: contrast(1.15);
+}
+.doom-mask::before, .doom-mask::after {content: ""; position: absolute; inset-inline: 10%;}
+.doom-mask::before {
+    top: 27%;
+    height: 33%;
+    background: #111915;
+    clip-path: polygon(0 0, 50% 22%, 100% 0, 89% 56%, 66% 65%, 50% 100%, 34% 65%, 11% 56%);
+}
+.doom-mask::after {
+    inset-inline: 26%;
+    bottom: 14%;
+    height: 20%;
+    clip-path: polygon(6% 0, 94% 0, 100% 20%, 88% 100%, 12% 100%, 0 20%);
+    background: repeating-linear-gradient(90deg, #26332c 0 13%, #909e90 13% 20%);
+}
+
 .st-key-mode_picker, .st-key-check_actions {
     padding: .65rem .9rem;
     border: 1px solid var(--line);
@@ -198,8 +288,8 @@
     border-radius: .45rem;
 }
 .st-key-mode_picker [role="radiogroup"] label:has(input:checked) {
-    border-color: #796247;
-    background: #302b29;
+    border-color: var(--selection-line, #796247);
+    background: var(--selection-fill, #302b29);
 }
 .st-key-mode_picker [role="radiogroup"] label:has(input:checked) p {color: var(--gold-light);}
 .st-key-mode_picker [role="radiogroup"] label:has(input:focus-visible) {outline: 2px solid var(--gold-light);}
@@ -257,7 +347,7 @@
 [data-testid="stFileUploaderDropzone"] {
     min-height: clamp(4.6rem, 5vw, 6rem);
     background: var(--inset);
-    border: 1px dashed #546478;
+    border: 1px dashed var(--widget-line, #546478);
     border-radius: .75rem;
 }
 [data-testid="stFileUploaderDropzone"]:hover,
@@ -292,12 +382,12 @@
     border-color: var(--gold-light);
 }
 [data-testid="stBaseButton-primary"]:disabled {
-    background: #233045;
-    border-color: #3b4b62;
-    color: #a2aec0;
+    background: var(--selection-fill, #233045);
+    border-color: var(--widget-line, #3b4b62);
+    color: var(--disabled-text, #a2aec0);
     box-shadow: none;
 }
-[data-testid="stBaseButton-secondary"] {background: var(--raised); border-color: #4a5b72; color: var(--foreground);}
+[data-testid="stBaseButton-secondary"] {background: var(--raised); border-color: var(--widget-line, #4a5b72); color: var(--foreground);}
 [data-testid="stBaseButton-secondary"]:not(:disabled):hover {border-color: var(--gold); color: var(--gold);}
 [data-testid="stBaseButton-primary"]:focus-visible, [data-testid="stBaseButton-secondary"]:focus-visible {
     outline: 2px solid var(--gold-light);
@@ -374,7 +464,7 @@
     vertical-align: top;
     overflow-wrap: anywhere;
 }
-.result-table tbody tr:nth-child(even) {background: #151f30;}
+.result-table tbody tr:nth-child(even) {background: var(--striped-row, #151f30);}
 .result-table .result-number {white-space: nowrap; overflow-wrap: normal; font-variant-numeric: tabular-nums;}
 .result-table .result-key {font-variant-numeric: tabular-nums;}
 .result-table .result-file {width: 100%; min-width: 8rem; font-weight: 600;}
@@ -407,22 +497,40 @@
     overflow-wrap: anywhere;
 }
 
+:root:has(.doom-banner) .st-key-upload_database_card {--card-glow: #a6cf7324;}
+:root:has(.doom-banner) .st-key-upload_files_card {--card-glow: #89b9a41c;}
+:root:has(.doom-banner) .upload-card-heading span {
+    border-color: var(--widget-line);
+    background: var(--selection-fill);
+}
+:root:has(.doom-banner) [data-testid="stBaseButton-primary"] {box-shadow: none;}
+:root:has(.doom-banner) [data-baseweb="select"] > div,
+:root:has(.doom-banner) [data-baseweb="input"] {
+    background: var(--inset);
+    border-color: var(--widget-line);
+}
+:root:has(.doom-banner) [data-baseweb="select"] > div:focus-within,
+:root:has(.doom-banner) [data-baseweb="input"]:focus-within {border-color: var(--gold);}
+
 @media (max-width: 1000px) {
     .result-overview {grid-template-columns: minmax(0, 1fr);}
 }
 @media (max-width: 650px) {
     .stMainBlockContainer {padding-top: 4rem;}
-    .new-year-banner {grid-template-columns: minmax(0, 1fr); gap: 1.6rem; padding: 1.45rem 1.25rem 3.35rem;}
+    .checker-banner {grid-template-columns: minmax(0, 1fr); gap: 1.6rem; padding: 1.45rem 1.25rem 1.5rem;}
     .new-year-art, .new-year-banner::after {inset: auto 0 0; width: 100%; height: 66%;}
     .new-year-banner::after {
         background: linear-gradient(#10192a, #10192a00 43%),
             radial-gradient(ellipse at 50% 54%, #0b1422a8, transparent 70%);
     }
-    .new-year-title::before {margin-bottom: .72rem;}
-    .new-year-title .new-year-description {max-width: 18rem; margin-top: .53rem; font-size: .96rem;}
-    .new-year-year {font-size: clamp(4.45rem, 14vw, 6rem);}
+    .new-year-banner .checker-banner-title::before {margin-bottom: .72rem;}
+    .checker-banner-title .checker-banner-description {max-width: 18rem; margin-top: .53rem; font-size: .96rem;}
     .new-year-fireworks {inset: 42% 0 0;}
     .new-year-motion-control {right: .7rem; bottom: .7rem;}
+    .new-year-banner {padding-bottom: 3.35rem;}
+    .doom-banner {gap: .7rem; background-position: center bottom;}
+    .doom-crest {width: 9.5rem;}
+    .new-year-year {font-size: clamp(4.45rem, 14vw, 6rem);}
     .st-key-mode_picker, .st-key-check_actions {padding: .55rem .65rem;}
     .st-key-mode_picker [data-testid="stRadio"] {gap: .4rem;}
     .st-key-mode_picker [role="radiogroup"] label {padding-inline: .32rem;}

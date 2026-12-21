@@ -2,7 +2,7 @@
 
 A Streamlit app for validating rows in Excel or CSV files against one or more databases. Upload your databases and files, review the detected layout, and click **Check files**. Every file is checked independently against every database. The app automatically detects headers, finds the lookup column, compares supported fields, and provides one Excel report download. It supports SALAD master lists, PARKED and LEGACY assignment templates, unfamiliar exports with reliable account identifiers, CHCODE campaign files, HSBC mobile blasts, DataGrid email blasts, SALAD and PL endorsement email blasts, PL and SALAD Viber blasts, and files without headers. It is prepared for Streamlit Community Cloud.
 
-The 2027 New Year theme uses a dark palette, gold accents, and looping fireworks with a pause control. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
+The app opens with the 2027 New Year theme and its looping fireworks. Select **Switch to Marvel Doom** above the banner for the emerald-and-steel theme, or **Switch to New Year** to return. The selection lasts for the current session, including after you clear your files. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
 
 ## Manual checks
 

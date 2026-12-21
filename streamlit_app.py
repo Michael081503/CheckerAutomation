@@ -47,9 +47,11 @@ APP_DIR = Path(__file__).resolve().parent
 def clear_files():
     epoch = st.session_state.get("upload_epoch", 0) + 1
     mode = st.session_state["check_mode"]
+    doom_theme = st.session_state.get("doom_theme", False)
     st.session_state.clear()
     st.session_state.upload_epoch = epoch
     st.session_state.check_mode = mode
+    st.session_state.doom_theme = doom_theme
 
 
 def read_uploads(files, cache_key):
@@ -579,26 +581,51 @@ def detect_cms_layout(files, file_sheets, signature):
     return cms_files
 
 
+def switch_theme():
+    st.session_state.doom_theme = not st.session_state.get("doom_theme", False)
+
+
 def render_banner():
-    artwork = b64encode((APP_DIR / "assets" / "new-year-2027-fireworks.webp").read_bytes()).decode("ascii")
+    doom_theme = st.session_state.get("doom_theme", False)
+    with st.container(horizontal=True, horizontal_alignment="right", key="theme_controls"):
+        st.button("Switch to New Year" if doom_theme else "Switch to Marvel Doom",
+                  key="switch_theme", icon=":material/palette:", on_click=switch_theme)
+
+    if doom_theme:
+        theme = "doom"
+        theme_name = '<p class="doom-theme-name">Marvel <strong>Doom</strong></p>'
+        artwork = """
+        <div class="doom-crest" aria-hidden="true">
+            <div class="doom-hood"><div class="doom-mask"></div></div>
+        </div>
+        """
+    else:
+        theme = "new-year"
+        theme_name = ""
+        fireworks = b64encode((APP_DIR / "assets" / "new-year-2027-fireworks.webp").read_bytes()).decode("ascii")
+        artwork = f"""
+        <img class="new-year-art" src="data:image/webp;base64,{fireworks}" alt="">
+        <p class="new-year-celebration">
+            <span class="new-year-greeting">Happy New Year</span>
+            <span class="new-year-year">2027</span>
+        </p>
+        <div class="new-year-fireworks" aria-hidden="true">
+            <span class="new-year-firework"></span>
+            <span class="new-year-firework"></span>
+        </div>
+        <label class="new-year-motion-control"><input type="checkbox">Pause fireworks</label>
+        """
+
     st.html(f"""
-<header class="new-year-banner">
-    <img class="new-year-art" src="data:image/webp;base64,{artwork}" alt="">
-    <div class="new-year-title">
-        <h1>File checker</h1>
-        <p class="new-year-description">Compare Excel and CSV files with your reference databases.</p>
-    </div>
-    <p class="new-year-celebration">
-        <span class="new-year-greeting">Happy New Year</span>
-        <span class="new-year-year">2027</span>
-    </p>
-    <div class="new-year-fireworks" aria-hidden="true">
-        <span class="new-year-firework"></span>
-        <span class="new-year-firework"></span>
-    </div>
-    <label class="new-year-motion-control"><input type="checkbox">Pause fireworks</label>
-</header>
-""")
+    <header class="checker-banner {theme}-banner">
+        <div class="checker-banner-title {theme}-title">
+            {theme_name}
+            <h1>File checker</h1>
+            <p class="checker-banner-description {theme}-description">Compare Excel and CSV files with your reference databases.</p>
+        </div>
+        {artwork}
+    </header>
+    """)
 
 
 def main():

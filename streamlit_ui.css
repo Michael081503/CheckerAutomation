@@ -14,11 +14,11 @@
 }
 
 .stApp {
-    background: radial-gradient(ellipse 64rem 30rem at 50% 0%, #17253c, transparent), var(--page);
+    background: radial-gradient(ellipse max(64rem, 60vw) 32rem at 50% 0%, #17253c, transparent), var(--page);
 }
 [data-testid="stHeader"] {background: transparent;}
 .stMainBlockContainer {width: 100%; max-width: none; padding: 4rem clamp(1rem, 3vw, 2.75rem) 3rem;}
-.st-key-check_setup {width: min(100%, 73.5rem); margin-inline: auto; gap: 1rem;}
+.st-key-check_setup {width: 100%; gap: 1rem;}
 .st-key-check_setup > [data-testid="stLayoutWrapper"]:has(> .st-key-check_preparation:empty) {display: none;}
 
 .new-year-banner {
@@ -29,7 +29,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     align-items: center;
     gap: clamp(1rem, 3vw, 2.5rem);
-    min-height: 17rem;
+    min-height: clamp(17rem, 18vw, 22rem);
     padding: 2.5rem clamp(1.5rem, 4.8vw, 4rem);
     border: 1px solid #665544;
     border-radius: 1.2rem;
@@ -39,7 +39,7 @@
 .new-year-art, .new-year-banner::after {
     position: absolute;
     inset: 0 0 auto auto;
-    width: 66%;
+    width: min(66%, 70rem);
     height: 100%;
     z-index: -1;
 }
@@ -247,7 +247,7 @@
 .st-key-upload_database_card [data-testid="stFileUploader"],
 .st-key-upload_files_card [data-testid="stFileUploader"] {padding-top: .28rem;}
 [data-testid="stFileUploaderDropzone"] {
-    min-height: 4.6rem;
+    min-height: clamp(4.6rem, 5vw, 6rem);
     background: var(--inset);
     border: 1px dashed #546478;
     border-radius: .75rem;

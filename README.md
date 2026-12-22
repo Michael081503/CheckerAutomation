@@ -4,6 +4,19 @@ A Streamlit app for validating rows in Excel or CSV files against one or more da
 
 The app opens with the 2027 New Year theme and its looping fireworks. Select **Switch to Marvel Doom** above the banner for the emerald-and-steel theme, or **Switch to New Year** to return. The selection lasts for the current session, including after you clear your files. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
 
+## MBTC write-off email blasts
+
+Upload the write-off workbook as the database and the email blast as a file to check in **Automatic** mode. If several worksheets have the required headers, the checker selects the one worksheet that contains every campaign account found in the workbook. If the worksheets tie, no accounts match, or campaign accounts are split between worksheets, select the worksheet in the app. Worksheet and file names can change.
+
+| Campaign field | Database field | Comparison |
+| --- | --- | --- |
+| `primary_key` | `ACC NUM` | Full account number as text |
+| `email` | `EMAILS` | Email, ignoring case and outer spaces |
+| `OB` | `OB` | Outstanding balance rounded half-up to two decimals |
+| `MAX_DISC` | `MAX DISCOUNT` | Maximum discount rounded half-up to two decimals |
+
+All four fields must agree on the same worksheet row. Compare amounts in the report using their original source values. The checker uses the workbook’s saved maximum discount as the reference. Campaign fields such as `name` and `indexone_uid` appear as **NOT CHECKED** because the workbook lacks corresponding columns.
+
 ## Manual checks
 
 1. Choose **Manual** under **Check mode** and upload your databases and files to check.

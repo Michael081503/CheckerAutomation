@@ -146,6 +146,9 @@ class CloudStartupTests(unittest.TestCase):
                 checker.COMPARISON_VERSION = 24
                 web_checker.AUTO_DETECTION_VERSION = 36
                 del checker.suggest_manual_mappings
+            if sys.argv[1] == "before-mbtc-support":
+                checker.COMPARISON_VERSION = 27
+                web_checker.AUTO_DETECTION_VERSION = 39
             web_checker._key_column = outdated_detector
 
             with patch("streamlit.file_uploader", side_effect=uploader):
@@ -157,8 +160,8 @@ class CloudStartupTests(unittest.TestCase):
                 run = app.session_state["check_run"]
                 assert run.results[0].database_match_column == "Debtor ID"
                 assert run.results[0].count("MATCHED") == 1
-                assert web_checker.AUTO_DETECTION_VERSION == 38
-                assert checker.COMPARISON_VERSION == 26
+                assert web_checker.AUTO_DETECTION_VERSION == 40
+                assert checker.COMPARISON_VERSION == 28
                 assert web_checker.infer_layout is not outdated_detector
                 assert callable(checker.is_salad_endo_pair)
 
@@ -179,7 +182,8 @@ class CloudStartupTests(unittest.TestCase):
                             "previous-blast-matching", "previous-headerless-matching", "previous-password-support",
                             "previous-worksheet-selection", "previous-cms-reference", "previous-sparse-matching",
                             "previous-bpi-mapping", "previous-row-matching", "previous-value-matching",
-                            "previous-automatic-checker", "previous-manual-checker", "previous-manual-preview")
+                            "previous-automatic-checker", "previous-manual-checker", "previous-manual-preview",
+                            "before-mbtc-support")
         for cached in earlier_releases:
             with self.subTest(cached=cached):
                 result = subprocess.run(

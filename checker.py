@@ -9,7 +9,7 @@ from collections import defaultdict, deque
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import partial
 from itertools import chain, islice
 from pathlib import Path
@@ -25,7 +25,7 @@ from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
 from openpyxl.xml.functions import iterparse
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 26
+COMPARISON_VERSION = 28
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -246,6 +246,15 @@ def is_bpi_xdays_email_pair(file_headers: Iterable, database_headers: Iterable) 
             and is_bpi_xdays_database(database_headers))
 
 
+def is_mbtc_woff_database(headers: Iterable) -> bool:
+    return {"acc num", "ob", "max discount", "placement", "emails"}.issubset(_header_names(headers))
+
+
+def is_mbtc_woff_email_pair(file_headers: Iterable, database_headers: Iterable) -> bool:
+    return (is_mbtc_woff_database(database_headers)
+            and {"primary_key", "email", "ob", "max_disc"}.issubset(_header_names(file_headers)))
+
+
 def is_scientific_identifier(value) -> bool:
     return bool(re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?[eE][+-]?[0-9]+", str(value or "").strip()))
 
@@ -291,6 +300,10 @@ def match_column(headers: Iterable[str], database_headers: Iterable[str] | None 
         return next(header for header in headers if header.strip().casefold() == "loan account no.")
     if database_headers is not None and is_cimb_database(database_headers) and is_cimb_email_blast(headers):
         return next(header for header in headers if header.strip().casefold() == "primary_key")
+    if is_mbtc_woff_database(headers):
+        return find_header(headers, "ACC NUM")
+    if database_headers is not None and is_mbtc_woff_email_pair(headers, database_headers):
+        return find_header(headers, "primary_key")
     if is_maya_database(headers):
         return find_header(headers, "ACCOUNT NUMBER")
     if database_headers is not None and is_maya_email_pair(headers, database_headers):
@@ -435,6 +448,7 @@ def is_filename_identified_pair(file_headers: Iterable[str], database_headers: I
             or is_hsbc_mobile_pair(file_headers, database_headers, file_key, database_key)
             or is_maya_email_pair(file_headers, database_headers)
             or is_bpi_xdays_email_pair(file_headers, database_headers)
+            or is_mbtc_woff_email_pair(file_headers, database_headers)
             or (is_cimb_database(database_headers) and is_cimb_email_blast(file_headers)))
 
 
@@ -446,6 +460,7 @@ def _has_supported_header(values: Iterable) -> bool:
     return (_has_chcode(values) or bool(phone_column(names)) or is_datagrid_database(values)
             or is_datagrid_email_blast(values) or is_salad_endo_database(values) or is_salad_ml_database(values)
             or is_cimb_database(values) or is_maya_database(values) or is_bpi_xdays_database(values)
+            or is_mbtc_woff_database(values)
             or {"email", "chname", "accountnumber"}.issubset(names) or identifier_layout)
 
 
@@ -764,6 +779,16 @@ def suggest_mappings(file_headers: list[str], database_headers: list[str],
                      file_key: str, database_key: str) -> list[ColumnMapping]:
     """Direct header matches and explicit HSBC export aliases; never infer by position."""
     database_names = {name.casefold(): name for name in database_headers}
+    if is_mbtc_woff_email_pair(file_headers, database_headers):
+        fields = {"email": ("emails", "Text"), "ob": ("ob", "Currency"),
+                  "max_disc": ("max discount", "Currency")}
+        mappings = [ColumnMapping(file_key, database_key)]
+        for name in file_headers:
+            field = fields.get(name.casefold())
+            if field and name != file_key:
+                expected, comparison = field
+                mappings.append(ColumnMapping(name, database_names[expected], comparison))
+        return mappings
     if is_maya_email_pair(file_headers, database_headers):
         fields = {"name": database_names["name"], "email": database_names["email_address"]}
         return [ColumnMapping(name, database_key if name == file_key else fields[name.casefold()])
@@ -915,11 +940,13 @@ def compare_value(value, comparison: str, options: Options, *, customer_name: bo
             if mobile:
                 return "+63" + mobile.group(1)
         return text
-    if comparison == "Number" and value is not None and str(value).strip():
+    if comparison in {"Number", "Currency"} and value is not None and str(value).strip():
         try:
-            from decimal import InvalidOperation
             number = Decimal(str(value).strip().replace(",", ""))
             if number.is_finite():
+                if comparison == "Currency":
+                    amount = number.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    return format(abs(amount) if not amount else amount, ".2f")
                 return format(number, "f").rstrip("0").rstrip(".") if "." in format(number, "f") else format(number, "f")
         except InvalidOperation:
             pass
@@ -1010,7 +1037,7 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
     for item in mappings:
         if item.file_column not in target.headers or item.database_column not in table.headers:
             raise ValueError(f"Mapping no longer exists: {item.file_column} → {item.database_column}. Review field mappings.")
-        if item.comparison not in {"Text", "Number", "Product", "Phone"}:
+        if item.comparison not in {"Text", "Number", "Product", "Phone", "Currency"}:
             raise ValueError(f"Unknown comparison type: {item.comparison}")
     result.mappings = mappings
     result.ignored_columns = [name for name in target.headers if name not in {item.file_column for item in mappings}
@@ -1057,6 +1084,12 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                 result.unchecked_reasons[name] = "Discount offer; no confirmed database field or approved calculation rule"
             elif name.casefold().startswith("unnamed column "):
                 result.unchecked_reasons[name] = "Unnamed source column; no confirmed database mapping; original loaded value retained"
+    if is_mbtc_woff_email_pair(profile_headers, table.headers):
+        result.validation_notes.append(
+            "MBTC write-off email check: account, email, outstanding balance and maximum discount "
+            "must agree on one database row. Amounts are rounded half-up to two decimal places.")
+        for name in result.ignored_columns:
+            result.unchecked_reasons[name] = "No confirmed MBTC write-off database mapping"
     if is_bpi_xdays_email_pair(profile_headers, table.headers):
         reasons = {
             "classification": "Campaign segment label; database CLASSIFICATION stores the account classification",
@@ -1286,7 +1319,7 @@ def check_files(database: Source, files: list[Source], options: Options,
                 if len(key_mappings) != 1 or key_mappings[0].database_column != source.database_column:
                     raise ValueError(f"The {source.column}-to-{source.database_column} mapping is required.")
                 key_mapping = key_mappings[0]
-                if key_mapping.comparison not in {"Text", "Number", "Product", "Phone"}:
+                if key_mapping.comparison not in {"Text", "Number", "Product", "Phone", "Currency"}:
                     raise ValueError(f"Unknown comparison type: {key_mapping.comparison}")
                 comparison_database = replace(database, column=source.database_column)
                 result.database_match_column = source.database_column
@@ -1574,6 +1607,7 @@ def export_report(path: Path | BinaryIO, database: Source, options: Options, res
                     append(mapping_sheet, [header, "", "", "NOT CHECKED", rule])
                 else:
                     rule = {"Text": "Uses case and space options", "Number": "Numeric equality; commas ignored",
+                            "Currency": "Rounded half-up to two decimal places; commas ignored",
                             "Product": "Credit Card = CARDS; Personal Loan = LOAN",
                             "Phone": "Matches the phone number for the same CHCODE; Philippine mobile formats +639 / 639 / 09 / 9 are equivalent; other values use text comparison"}[item.comparison]
                     if is_salad_endo_pair(profile_headers, result.database_headers,
@@ -1599,6 +1633,7 @@ def export_report(path: Path | BinaryIO, database: Source, options: Options, res
                         comparison_rule = {
                             "Text": "Uses case and space options",
                             "Number": "Numeric equality; commas ignored",
+                            "Currency": "Rounded half-up to two decimal places; commas ignored",
                             "Product": "Credit Card = CARDS; Personal Loan = LOAN",
                             "Phone": "A nonblank phone is required; Philippine mobile formats +639 / 639 / 09 / 9 are equivalent; other values use text comparison",
                         }[item.comparison]

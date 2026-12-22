@@ -19,12 +19,13 @@ from typing import Callable, Sequence
 from checker import (
     CHCODE_ALIASES, ColumnMapping, FileResult, Options, Source, Table, balance_viber_database_fields, check_files, chcode_columns, export_report,
     MAYA_DATABASE_HEADERS, is_maya_database, is_maya_email_pair,
+    is_mbtc_woff_database, is_mbtc_woff_email_pair,
     find_header, is_bpi_xdays_email_pair, is_cimb_database, is_cimb_email_blast, is_scientific_identifier, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_viber_blast, is_filename_identified_pair, is_hsbc_sms_discount_blast, is_salad_endo_database, is_salad_endo_pair, is_salad_ml_database, match_column, normalize, open_table_reader, phone_column, preview_header, read_table, sheet_names, suggest_mappings,
 )
 from auto_match import database_key_candidates, has_identifier_header, infer_additional_fields, infer_headerless_lookup, infer_layout, is_assignment_template
 from cms_checker import CmsWorksheetError, check_cms_table, find_cms_table, read_cms_roster
 
-AUTO_DETECTION_VERSION = 38
+AUTO_DETECTION_VERSION = 40
 AUTOMATIC_OPTIONS = Options(mapped_fields=True, require_flow_stage=True, allow_missing_flow_stage=True)
 
 
@@ -239,6 +240,10 @@ def prepare_cms_files(files: list[Upload], *,
 
 def _key_column(table: Table, database_keys: set[str], database_headers=()) -> tuple[str, str]:
     """Choose one lookup for the entire file; unmatched rows never switch keys."""
+    if is_mbtc_woff_email_pair(table.headers, database_headers):
+        return match_column(table.headers, database_headers), (
+            "MBTC write-off layout detected. Account number, email, outstanding balance and "
+            "maximum discount are checked on the same row. Amounts are compared to two decimal places.")
     if is_cimb_database(database_headers) and is_cimb_email_blast(table.headers):
         position = table.headers.index(find_header(table.headers, "primary_key"))
         unavailable = sum(is_scientific_identifier(values[position])
@@ -355,10 +360,46 @@ def _detect_file_table(path: Path, sheet: str, database: Table,
     raise ValueError(header_error or raw_error or "The selected worksheet is empty.")
 
 
+def _select_mbtc_worksheet(candidates: list[tuple[Table, str, bool]], files: list[Upload],
+                           file_sheets: Sequence[str | None], root: Path) -> tuple[Table, str, bool]:
+    """Select a single worksheet that contains every account found across the candidates."""
+    options = Options()
+    campaign_keys = set()
+    for index, (upload, file_sheet) in enumerate(zip(files, file_sheets, strict=True)):
+        try:
+            path = _write_upload(root / "files" / str(index), upload)
+            with open_table_reader(path) as (names, read):
+                # Leave multi-sheet campaigns to the normal worksheet picker.
+                if file_sheet is None and len(names) != 1:
+                    continue
+                sheet = file_sheet or names[0]
+                master_headers = candidates[0][0].headers
+                if not is_mbtc_woff_email_pair(read(sheet, headers_only=True).headers, master_headers):
+                    continue
+                campaign = read(sheet)
+        except Exception:
+            # File detection below reports unreadable or malformed uploads.
+            continue
+        position = campaign.headers.index(find_header(campaign.headers, "primary_key"))
+        campaign_keys.update(normalize(values[position], options) for _, values in campaign.rows)
+    campaign_keys.discard("")
+
+    matches = []
+    for table, column, _ in candidates:
+        position = table.headers.index(column)
+        keys = {normalize(values[position], options) for _, values in table.rows}
+        matches.append(campaign_keys & keys)
+    found = set().union(*matches)
+    if found and matches.count(found) == 1:
+        return candidates[matches.index(found)]
+    raise ValueError("Campaign account numbers do not identify a single MBTC worksheet. Select a worksheet.")
+
+
 def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                            database_sheet: str | None = None, file_sheets: Sequence[str | None] | None = None,
                            retain_database: bool = False) -> PreparedCheck:
     """Detect layouts and optionally carry the parsed database into the upcoming check."""
+    sheets = file_sheets if file_sheets is not None else (None,) * len(files)
     with tempfile.TemporaryDirectory(prefix="chcode_detect_") as folder, ExitStack() as readers:
         root = Path(folder)
         database_sheets = ()
@@ -409,7 +450,8 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                         column = generic_keys[0] if generic_keys else ""
                     if column:
                         candidates.append((table, column, inferred_database))
-                        if len(candidates) > 1:
+                        if len(candidates) > 1 and not all(is_mbtc_woff_database(item.headers)
+                                                           for item, _, _ in candidates):
                             break
                 except ValueError as error:
                     database_errors.append(str(error))
@@ -418,9 +460,12 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                     raise ValueError(f"Worksheet '{database_sheet}' has no supported database lookup column.")
                 raise ValueError(database_errors[0] if database_errors else
                                  "The database must have a CHCODE header (CHCODE, primary_key, or indexone_uid), supported DataGrid headers, or the SBF SALAD / PL endorsement columns: caseNo, caseAccountNo, caseCustomerName, caseCustomerEmail, and Collector.")
-            if len(candidates) > 1:
+            if len(candidates) > 1 and all(is_mbtc_woff_database(item.headers) for item, _, _ in candidates):
+                table, database_column, inferred_database = _select_mbtc_worksheet(candidates, files, sheets, root)
+            elif len(candidates) > 1:
                 raise ValueError("Multiple database worksheets have supported headers. Select a worksheet or upload it as a separate workbook.")
-            table, database_column, inferred_database = candidates[0]
+            else:
+                table, database_column, inferred_database = candidates[0]
             key_position = table.headers.index(database_column)
             database_keys = {normalize(values[key_position], Options()) for _, values in table.rows}
             database_keys.discard("")
@@ -438,7 +483,6 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
             return PreparedCheck(None, None, database_error=str(error), database_sheets=database_sheets)
 
         prepared = []
-        sheets = file_sheets if file_sheets is not None else (None,) * len(files)
         for index, (upload, file_sheet) in enumerate(zip(files, sheets, strict=True)):
             try:
                 if excel_password_required(upload):
@@ -496,6 +540,8 @@ def prepare_uploaded_check(database: Upload, files: list[Upload], *,
                 if len(candidates) > 1:
                     raise ValueError("Multiple worksheets contain file data. Select a worksheet or upload it as a separate workbook.")
                 target, has_headers, layout = candidates[0]
+                if is_mbtc_woff_database(table.headers) and not is_mbtc_woff_email_pair(target.headers, table.headers):
+                    raise ValueError("MBTC write-off email files require primary_key, email, OB, and MAX_DISC columns.")
                 column, note = ((layout.file_key, layout.note) if layout else
                                 _key_column(target, database_keys, table.headers) if has_headers else (
                                     "CHCODE", f"No headers detected. No ID matches found. Column B was checked against {database_column}, including row 1."))

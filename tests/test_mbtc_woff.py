@@ -64,6 +64,12 @@ class MbtcWriteOffTests(unittest.TestCase):
             self.assertIn("Differences 001", report.sheetnames)
             self.assertTrue(any("Rounded half-up to two decimal places; commas ignored" in row
                                 for row in report["Mappings 001"].values))
+            self.assertEqual(list(report["Lookup matches"].values)[1:], [
+                ("001", "001", "MATCHED", "campaign.csv", "CSV", 2, "primary_key", "reference.xlsx", "Current", 3, "ACC NUM"),
+                ("002", "002", "DIFFERENT", "campaign.csv", "CSV", 3, "primary_key", "reference.xlsx", "Current", 4, "ACC NUM"),
+                ("001", "001", "DIFFERENT", "campaign.csv", "CSV", 4, "primary_key", "reference.xlsx", "Current", 3, "ACC NUM"),
+                ("003", "003", "DIFFERENT", "campaign.csv", "CSV", 7, "primary_key", "reference.xlsx", "Current", 5, "ACC NUM"),
+            ])
         finally:
             report.close()
 

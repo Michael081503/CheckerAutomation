@@ -25,7 +25,7 @@ from openpyxl.xml.constants import SHARED_STRINGS, SHEET_MAIN_NS
 from openpyxl.xml.functions import iterparse
 
 SUPPORTED_EXTENSIONS = {".csv", ".xlsx", ".xlsm"}
-COMPARISON_VERSION = 28
+COMPARISON_VERSION = 29
 CHCODE_ALIASES = ("chcode", "primary_key", "indexone_uid")
 PHONE_ALIASES = ("mobilephone", "formattedmobile", "phonenumber", "mobilenumber",
                  "phone", "mobile", "contactnumber", "lastcalledno")
@@ -77,6 +77,16 @@ class Options:
     manual: bool = False
 
 
+@dataclass(frozen=True, slots=True)
+class LookupMatch:
+    blast_row: int
+    database_row: int
+    blast_value: object
+    database_value: object
+    status: str
+    database_column: str
+
+
 @dataclass
 class FileResult:
     source: Source
@@ -102,6 +112,7 @@ class FileResult:
     validation_notes: list[str] = field(default_factory=list)
     cms_agent_names: dict[int, str] | None = None
     match_any_field: bool = False
+    lookup_matches: list[LookupMatch] = field(default_factory=list, repr=False)
 
     @property
     def file_identifier(self) -> str:
@@ -660,6 +671,78 @@ class _StreamingWorksheet(ReadOnlyWorksheet):
         pass
 
 
+_STYLED_SHEET_MIN_BYTES = 16 * 1024 * 1024
+_STYLE_ONLY_ROWS = re.compile(rb'(?:<row r="[1-9][0-9]*"[^<>]*>(?:<c\b[^<>]*/>)*</row>)+(?=<row r="[1-9][0-9]*")')
+
+
+class _WorksheetFilterFallback(Exception):
+    pass
+
+
+class _StyleOnlyRowFilter:
+    """Skip serialized empty rows while keeping openpyxl's cell decoding."""
+
+    def __init__(self, source):
+        self.source = source
+        self.buffer = bytearray()
+        self.tail = b""
+        self.in_rows = False
+        self.finished_rows = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.source.close()
+
+    def _filter_chunk(self, chunk):
+        if self.finished_rows:
+            return chunk
+        previous = self.tail
+        self.tail = chunk[-len(b"</sheetData>"):]
+        markup = previous[-1:] + chunk
+        if not previous:
+            markup = markup.removeprefix(b"\xef\xbb\xbf")
+            if markup.startswith(b"<?xml "):
+                markup = markup.partition(b"?>")[2]
+        # Markup such as CDATA can contain literal XML tags. Let the normal
+        # reader handle these documents without byte filtering.
+        if b"<!" in markup or b"<?" in markup:
+            raise _WorksheetFilterFallback
+        start = 0
+        if not self.in_rows:
+            marker = chunk.find(b"<sheetData>")
+            if marker < 0:
+                return chunk
+            self.in_rows = True
+            start = marker + len(b"<sheetData>")
+        end = (previous + chunk).find(b"</sheetData>")
+        if end >= 0:
+            self.finished_rows = True
+            end = max(0, end - len(previous))
+        else:
+            end = len(chunk)
+        # The lookahead keeps the row counter correct even when an export
+        # omits row numbers later. Rows crossing chunk boundaries are intact.
+        return chunk[:start] + _STYLE_ONLY_ROWS.sub(b"", chunk[start:end]) + chunk[end:]
+
+    def read(self, size=-1):
+        while size < 0 or len(self.buffer) < size:
+            chunk = self.source.read(1024 * 1024)
+            if not chunk:
+                break
+            self.buffer.extend(self._filter_chunk(chunk))
+        stop = len(self.buffer) if size < 0 else size
+        data = bytes(self.buffer[:stop])
+        del self.buffer[:stop]
+        return data
+
+
+class _FilteredWorksheet(_StreamingWorksheet):
+    def _get_source(self):
+        return _StyleOnlyRowFilter(super()._get_source())
+
+
 @contextmanager
 def _open_excel_worksheet(path: Path, source: BinaryIO, sheet: str | None):
     with _excel_metadata(source) as (reader, sheets), ExitStack() as strings:
@@ -744,6 +827,16 @@ def _read_excel_table(book, path: Path, sheet: str | None, **options) -> Table:
 def _worksheet_table(worksheet, path: Path, **options) -> Table:
     # Read actual cells even when the dimensions in the export are stale.
     worksheet.reset_dimensions()
+    if not options.get("headers_only") and options.get("header_row") is None:
+        archive = worksheet.parent._archive
+        worksheet_path = worksheet._worksheet_path
+        if archive.getinfo(worksheet_path).file_size >= _STYLED_SHEET_MIN_BYTES:
+            filtered = _FilteredWorksheet(worksheet.parent, worksheet.title, worksheet_path, worksheet._shared_strings)
+            try:
+                with closing(filtered.iter_rows(min_row=1, values_only=True)) as rows:
+                    return _table(path, worksheet.title, rows, **options)
+            except _WorksheetFilterFallback:
+                pass
     with closing(worksheet.iter_rows(min_row=1, values_only=True)) as rows:
         return _table(path, worksheet.title, rows, **options)
 
@@ -1243,6 +1336,10 @@ def _compare_mapped(table: Table, target: Table, database: Source, source: Sourc
                     result.differences.append((row_number, matched, item.file_column, actual,
                                                "(full loan account number required; scientific notation cannot verify identity)"))
         result.records.append((row_number, status, str(matched) if matched is not None else "", values))
+        if matched is not None and not invalid_cimb_key:
+            result.lookup_matches.append(LookupMatch(
+                row_number, matched, values[key_position], database_rows[matched][database_key_position],
+                status, database.column))
 
 
 def check_files(database: Source, files: list[Source], options: Options,
@@ -1497,6 +1594,12 @@ def check_files(database: Source, files: list[Source], options: Options,
                 else:
                     status = "EXTRA ROW"
                 result.records.append((row_number, status, str(matched) if matched is not None else "", values))
+                if matched is not None:
+                    expected_key = database_rows[matched][position]
+                    if key == compare_value(expected_key, "Text", options,
+                                            customer_name=database.column in customer_name_columns):
+                        result.lookup_matches.append(LookupMatch(
+                            row_number, matched, values[target_position], expected_key, status, database.column))
             result.missing_rows = [(number, values) for number, values in table.rows
                                    if number in included_rows and number not in consumed]
         except Cancelled:
@@ -1540,8 +1643,34 @@ def export_report(path: Path | BinaryIO, database: Source, options: Options, res
                      "Scope", "Fields checked", "Unchecked file columns", "Mappings sheet",
                      "FLOW_STAGE", "File identifier column", "Database match column", "Database", "Database sheet",
                      "Skipped database rows", "Skipped database rows sheet", "Check notes"])
+
+    def lookup_sheet_for(page):
+        lookup_sheet = book.create_sheet("Lookup matches" if page == 1 else f"Lookup matches {page}")
+        lookup_sheet.freeze_panes = "C2"
+        for column, width in zip("ABCDEFGHIJK", (32, 32, 15, 30, 18, 12, 24, 30, 18, 16, 25)):
+            lookup_sheet.column_dimensions[column].width = width
+        append(lookup_sheet, ["Blast lookup value", "Database lookup value", "Row result", "Blast file",
+                              "Blast sheet", "Blast row", "Blast lookup column", "Database",
+                              "Database sheet", "Database row", "Database lookup column"])
+        return lookup_sheet
+
+    lookup_page = 1
+    lookup_sheet = lookup_sheet_for(lookup_page)
+    lookup_rows = 1
     for index, result in enumerate(chain(results, cms_results), 1):
         row_database = result.database_source or database
+        if not result.error:
+            for match in result.lookup_matches:
+                if lookup_rows == 1_048_576:
+                    lookup_sheet.auto_filter.ref = f"A1:K{lookup_rows}"
+                    lookup_page += 1
+                    lookup_sheet = lookup_sheet_for(lookup_page)
+                    lookup_rows = 1
+                append(lookup_sheet, [str(match.blast_value), str(match.database_value), match.status,
+                                      result.source.path.name, result.source.sheet, match.blast_row,
+                                      result.source.column, row_database.path.name, row_database.sheet,
+                                      match.database_row, match.database_column])
+                lookup_rows += 1
         name = f"File {index:03d}"
         append(summary, [result.source.path.name, str(result.source.path), result.source.sheet,
                          result.source.column, len(result.records), result.count("MATCHED"),
@@ -1690,6 +1819,7 @@ def export_report(path: Path | BinaryIO, database: Source, options: Options, res
             for db_index, item in enumerate(comparisons, 1):
                 if item.error:
                     append(combined, ["ERROR", f"{db_index}. {databases[db_index - 1].path.name}: {item.error}"])
+    lookup_sheet.auto_filter.ref = f"A1:K{lookup_rows}"
     summary.freeze_panes = "A9"
     # Save beside the destination first, then replace atomically.
     import os

@@ -18,14 +18,14 @@ import checker as _checker
 # adapter so detection and comparison use the same release. Ordinary reruns
 # keep their module objects and session results.
 _engine_refreshed = (not callable(getattr(_checker, "is_datagrid_pl_viber_blast", None))
-                     or getattr(_checker, "COMPARISON_VERSION", 0) < 28)
+                     or getattr(_checker, "COMPARISON_VERSION", 0) < 29)
 if _engine_refreshed:
     importlib.invalidate_caches()
     importlib.reload(_checker)
 
 import web_checker as _web_checker
 
-if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 40:
+if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 41:
     importlib.invalidate_caches()
     import auto_match as _auto_match
     import cms_checker as _cms_checker
@@ -314,8 +314,7 @@ def render_results(run):
         with st.container(horizontal=True, vertical_alignment="center", width="content"):
             screenshot_view = st.toggle("Screenshot view", key="screenshot_view",
                                         help="Hide uploads and file details for a compact screenshot. Turn off to return to the full view.")
-            report_data = (lambda: run.report) if run.options.manual else run.report
-            st.download_button("Download Excel report", data=report_data, file_name="CHCODE_check_report.xlsx",
+            st.download_button("Download Excel report", data=lambda: run.report, file_name="CHCODE_check_report.xlsx",
                                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                                key="download_report", icon=":material/download:", type="secondary", on_click="ignore")
     if screenshot_view:
@@ -801,7 +800,7 @@ def main():
                 with st.spinner("Checking your files..."):
                     st.session_state.check_run = run_prepared_checks(
                         preparations, update, options=options, cms_reference=cms_reference, cms_files=cms_files,
-                        defer_report=manual)
+                        defer_report=True)
                     st.session_state.check_signature = signature
             except Exception as error:
                 st.error(f"Unable to complete the check: {error}")

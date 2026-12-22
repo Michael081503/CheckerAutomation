@@ -51,6 +51,13 @@ class CmsCheckerTests(unittest.TestCase):
             4: "De la Cruz, Ana M.", 8: "Lee, Joseph",
         })
         self.assertEqual(result.ignored_columns, ["CHCODE", "Remark"])
+        self.assertEqual([(item.blast_value, item.database_value, item.database_column)
+                          for item in result.lookup_matches], [
+            (" axis ", "AXIS", "CMS tag"),
+            ("Ana M De la Cruz", "De la Cruz, Ana M.", "Agent full name"),
+            ("DE LA CRUZ, ANA M.", "De la Cruz, Ana M.", "Agent full name"),
+            ("ORBIT", "ORBIT", "CMS tag"),
+        ])
 
     def test_standalone_cms_header_is_kept_when_a_tag_looks_like_a_header(self):
         roster = self.roster([["Morris, Taylor", "CHCODE"]])

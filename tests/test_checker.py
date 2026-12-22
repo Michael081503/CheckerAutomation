@@ -203,7 +203,10 @@ class CheckerTests(unittest.TestCase):
         export_report(report, source, Options(), results)
         book = load_workbook(report, data_only=False)
         try:
-            self.assertEqual(book.sheetnames, ["Summary", "File 001", "Differences 001", "Missing 001"])
+            self.assertEqual(book.sheetnames, ["Summary", "Lookup matches", "File 001", "Differences 001", "Missing 001"])
+            lookup = book["Lookup matches"]
+            self.assertEqual([(lookup[cell].value, lookup[cell].data_type) for cell in ("A2", "B2", "A3", "B3")],
+                             [("=1+1", "s"), ("=1+1", "s"), ("00123", "s"), ("00123", "s")])
             sheet = book["File 001"]
             self.assertEqual(sheet["D2"].value, "=1+1")
             self.assertEqual(sheet["D2"].data_type, "s")
@@ -230,6 +233,15 @@ class CheckerTests(unittest.TestCase):
             self.assertEqual(book["File 001"]["A2"].value, "ERROR")
         finally:
             book.close()
+
+    def test_full_copy_identical_rows_only_export_when_the_selected_keys_match(self):
+        rows = [["CHCODE", "Other ID"], ["001", "different"], ["002", "002"]]
+        source = self.source(self.csv("db.csv", rows))
+        target = Source(self.csv("blast.csv", rows), "CSV", "Other ID")
+        result, = check_files(source, [target], Options())
+        self.assertEqual(result.count("MATCHED"), 2)
+        self.assertEqual([(match.blast_value, match.database_value) for match in result.lookup_matches],
+                         [("002", "002")])
 
     def test_normalization_does_not_strip_text_leading_zeros(self):
         self.assertEqual(normalize(123.0, Options()), "123")
@@ -417,7 +429,7 @@ class CheckerTests(unittest.TestCase):
         export_report(report, source, options, [result])
         book = load_workbook(report)
         try:
-            self.assertEqual(book.sheetnames, ["Summary", "File 001", "Differences 001", "Mappings 001"])
+            self.assertEqual(book.sheetnames, ["Summary", "Lookup matches", "File 001", "Differences 001", "Mappings 001"])
             self.assertEqual(book["Summary"]["K9"].value, "MAPPED ROWS MATCH")
             self.assertEqual(book["Summary"]["S9"].value, "Uploaded rows")
             self.assertEqual(book["Summary"]["U9"].value, "endo")

@@ -4,6 +4,8 @@ A Streamlit app for validating rows in Excel or CSV files against one or more da
 
 The app opens with the 2027 New Year theme and its looping fireworks. Select **Switch to Marvel Doom** above the banner for the emerald-and-steel theme, or **Switch to New Year** to return. The selection lasts for the current session, including after you clear your files. The default **Automatic** mode detects the layout. Choose **Manual** to set the worksheets and lookup columns yourself.
 
+The Excel report includes a **Lookup matches** sheet with the original blast and database lookup values side by side, plus the source filenames, worksheets, row numbers, and overall row result. Rows appear when the checker pairs them by lookup, including rows with differences in other fields. Lookup values are saved as text to preserve identifiers such as account numbers with leading zeros.
+
 ## MBTC write-off email blasts
 
 Upload the write-off workbook as the database and the email blast as a file to check in **Automatic** mode. If several worksheets have the required headers, the checker selects the one worksheet that contains every campaign account found in the workbook. If the worksheets tie, no accounts match, or campaign accounts are split between worksheets, select the worksheet in the app. Worksheet and file names can change.

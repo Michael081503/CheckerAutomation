@@ -8,7 +8,7 @@ from unicodedata import normalize as normalize_unicode
 
 from openpyxl.utils import get_column_letter
 
-from checker import ColumnMapping, FileResult, Source, Table, read_table, sheet_names
+from checker import ColumnMapping, FileResult, LookupMatch, Source, Table, read_table, sheet_names
 
 
 CMS_NAME_HEADER = "Agent full name"
@@ -25,6 +25,8 @@ class _Agent:
     source_row: int
     full_name: str
     normalized_name: str
+    original_name: str
+    original_tag: object
 
 
 @dataclass(frozen=True)
@@ -70,7 +72,7 @@ def read_cms_roster(path: Path) -> CmsRoster:
         normalized_name, written = _name_keys(name)
         if not normalized_name:
             raise ValueError(f"CMS roster row {number} requires a valid agent full name.")
-        agent = _Agent(number, name.strip(), normalized_name)
+        agent = _Agent(number, name.strip(), normalized_name, name, values[tag_position])
         by_tag.setdefault(tag, []).append(agent)
         for key in dict.fromkeys((normalized_name, written)):
             by_name.setdefault(key, []).append(agent)
@@ -139,9 +141,9 @@ def check_cms_table(roster: CmsRoster, target: Table) -> FileResult:
     for number, values in target.rows:
         value = values[position]
         tag = _lookup_text(value)
-        matched: dict[int, _Agent] = {}
+        tagged = {agent.source_row: agent for agent in roster.by_tag.get(tag, [])}
+        matched = tagged.copy()
         if tag:
-            matched.update((agent.source_row, agent) for agent in roster.by_tag.get(tag, []))
             for key in dict.fromkeys(_name_keys(str(value))):
                 matched.update((agent.source_row, agent) for agent in roster.by_name.get(key, []))
         if len({agent.normalized_name for agent in matched.values()}) > 1:
@@ -151,6 +153,13 @@ def check_cms_table(roster: CmsRoster, target: Table) -> FileResult:
             result.cms_agent_names[number] = matched[min(matched)].full_name
         else:
             status = "NOT FOUND" if tag else "BLANK KEY"
-        row_refs = ", ".join(str(row) for row in sorted(matched))
+        matched_rows = sorted(matched)
+        row_refs = ", ".join(str(row) for row in matched_rows)
         result.records.append((number, status, row_refs, values))
+        for row in matched_rows:
+            agent = matched[row]
+            matched_tag = row in tagged
+            result.lookup_matches.append(LookupMatch(
+                number, row, value, agent.original_tag if matched_tag else agent.original_name,
+                status, CMS_TAG_HEADER if matched_tag else CMS_NAME_HEADER))
     return result

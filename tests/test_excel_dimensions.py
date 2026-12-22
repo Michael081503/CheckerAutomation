@@ -12,7 +12,7 @@ from zipfile import ZipFile
 from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
-from checker import ColumnMapping, Options, Source, check_files, match_column, read_table
+from checker import _STYLE_ONLY_ROWS, ColumnMapping, Options, Source, check_files, match_column, read_table
 from web_checker import Upload, inspect_upload, prepare_uploaded_check, run_prepared_check
 from test_web_checker import csv_upload
 
@@ -27,7 +27,7 @@ TOTAL = ["2", None, None, None, None, None, None, "1,200.30", "1,050.00"]
 BLAST_HEADERS = ["email", "cc", "bcc", "indexone_uid", "primary_key", "accountnumber", "chname", "campaignbucket"]
 
 
-def datagrid_bytes(rows, dimension="A1:C1"):
+def datagrid_bytes(rows, dimension="A1:C1", edit_xml=None):
     stream = io.BytesIO()
     book = Workbook()
     try:
@@ -43,6 +43,8 @@ def datagrid_bytes(rows, dimension="A1:C1"):
             if entry.filename == "xl/worksheets/sheet1.xml":
                 data = re.sub(rb'<dimension ref="[^"]+"/>',
                               f'<dimension ref="{dimension}"/>'.encode(), data)
+                if edit_xml is not None:
+                    data = edit_xml(data)
             target.writestr(entry, data)
     return changed.getvalue()
 
@@ -79,6 +81,35 @@ class ExcelDimensionTests(unittest.TestCase):
         table = read_table(path, has_headers=False)
         self.assertEqual(table.header_row, None)
         self.assertEqual(table.rows, [(1, ("Alice Smith", "00123")), (2, ("Bob Jones", "00456"))])
+
+    def test_formatting_only_rows_keep_cached_values_and_original_row_numbers(self):
+        def style_rows(xml):
+            formatted = b"".join(f'<row r="{n}"><c r="A{n}" s="0"/></row>'.encode() for n in (3, 4, 5))
+            xml = xml.replace(b'<row r="6">', formatted + b"<row>")
+            return re.sub(rb"<v(?:\s*/>|></v>)", b"<v>2</v>", xml)
+
+        first_account = [*ACCOUNTS[0][:-1], "=1+1"]
+        path = self.folder / "formatting.xlsx"
+        path.write_bytes(datagrid_bytes([HEADERS, first_account, [], [], [], ACCOUNTS[1]], edit_xml=style_rows))
+        expected = read_table(path)
+        with patch("checker._STYLED_SHEET_MIN_BYTES", 0):
+            with patch("checker._STYLE_ONLY_ROWS", wraps=_STYLE_ONLY_ROWS) as empty_rows:
+                fast = read_table(path)
+                empty_rows.sub.assert_called()
+        self.assertEqual(fast, expected)
+        self.assertEqual([number for number, _ in fast.rows], [2, 6])
+        self.assertEqual(fast.rows[0][1][-1], 2)
+
+    def test_formatting_filter_leaves_literal_row_markup_in_cells(self):
+        text = '<row r="22"><c r="A22"/></row><row r="23">'
+
+        def add_cdata(xml):
+            return xml.replace(b"<t>Alice Smith</t>", b"<t><![CDATA[" + text.encode() + b"]]></t>")
+
+        path = self.folder / "literal.xlsx"
+        path.write_bytes(datagrid_bytes([HEADERS, ACCOUNTS[0]], edit_xml=add_cdata))
+        with patch("checker._STYLED_SHEET_MIN_BYTES", 0):
+            self.assertEqual(read_table(path).rows[0][1][1], text)
 
     def test_explicit_sheet_reads_header_and_data_without_a_dimension_scan(self):
         path = self.folder / "manual.xlsx"

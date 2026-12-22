@@ -10,6 +10,7 @@ Keep this layout at the root of the repository:
 streamlit_app.py
 streamlit_ui.css
 assets/
+    doom-fortress.webp
     new-year-2027-fireworks.webp
 web_checker.py
 checker.py

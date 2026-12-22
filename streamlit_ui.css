@@ -14,22 +14,22 @@
 }
 
 :root:has(.doom-banner) {
-    --page: #0a120e;
-    --page-glow: #1f3929;
-    --surface: #121e17;
-    --raised: #1c2b21;
-    --inset: #0d1711;
-    --line: #354b3c;
-    --foreground: #edf3e9;
-    --muted: #b9c9ba;
-    --gold: #c9e69a;
-    --gold-light: #e2f6bc;
-    --green: #9ce0bc;
-    --selection-line: #6e8657;
-    --selection-fill: #263923;
-    --widget-line: #4f6857;
-    --disabled-text: #aab9aa;
-    --striped-row: #16241b;
+    --page: #08110e;
+    --page-glow: #173229;
+    --surface: #101c18;
+    --raised: #172923;
+    --inset: #0b1512;
+    --line: #2c463c;
+    --foreground: #eff8f3;
+    --muted: #b0c9be;
+    --gold: #83edbe;
+    --gold-light: #bbf8d8;
+    --green: #9ae9c6;
+    --selection-line: #539c7a;
+    --selection-fill: #1a382c;
+    --widget-line: #496c5e;
+    --disabled-text: #a8c0b6;
+    --striped-row: #13241d;
 }
 
 .stApp {
@@ -196,27 +196,56 @@
 }
 
 .doom-banner {
-    border-color: #5c755d;
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 45%);
+    min-height: clamp(13rem, 17vw, 16rem);
+    padding-block: clamp(1.25rem, 2.1vw, 2.2rem);
+    border-color: #486c5f;
+    background: #0b1914;
+    box-shadow: 0 1.4rem 3.2rem -2rem #020806;
+}
+.doom-art, .doom-banner::after {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(83%, 85rem);
+    height: 100%;
+}
+.doom-art {z-index: -2; object-fit: cover; object-position: right 24%;}
+.doom-banner::after {
+    content: "";
+    inset: 0;
+    width: auto;
+    z-index: -1;
     background:
-        radial-gradient(ellipse at 74% 48%, #36563b, transparent 58%),
-        linear-gradient(125deg, #0e1912, #182b1f);
+        linear-gradient(90deg, #0c1b16 8%, #0c1b16e8 30%, #0c1b1620 63%, transparent 80%),
+        linear-gradient(0deg, #07100ec2, transparent 48%);
+    box-shadow: inset 0 1px #bdebd644;
+    pointer-events: none;
 }
 .doom-banner .checker-banner-title h1 {color: var(--foreground);}
 .doom-banner .doom-theme-name {
-    margin: 0 0 .85rem;
+    display: flex;
+    align-items: center;
+    gap: .55rem;
+    margin: 0 0 .65rem;
     color: var(--gold);
-    font-size: .82rem;
+    font-size: .75rem;
     letter-spacing: .18em;
     text-transform: uppercase;
+}
+.doom-theme-name::before {
+    content: "";
+    width: 1.2rem;
+    height: 1px;
+    background: currentColor;
 }
 .doom-crest {
     position: relative;
     display: grid;
     place-items: center;
     justify-self: center;
-    width: clamp(10rem, 18vw, 16rem);
-    aspect-ratio: 1.2;
-    background: radial-gradient(ellipse, #a6c2833b, transparent 71%);
+    width: clamp(8.2rem, 14vw, 12rem);
+    aspect-ratio: 1.12;
+    background: radial-gradient(ellipse, #10271fe8, #1f4c3950 48%, transparent 72%);
 }
 .doom-crest::before, .doom-crest::after {
     content: "";
@@ -225,19 +254,19 @@
     width: 77%;
     aspect-ratio: 1;
     transform: translateX(-50%) rotate(45deg);
-    border: 1px solid #9ab78658;
+    border: 1px solid #9bdec171;
 }
-.doom-crest::after {width: 67%; border-color: #91aa6e48;}
+.doom-crest::after {width: 66%; border-color: #9bdec138;}
 .doom-hood {
     z-index: 1;
     display: grid;
     place-items: center;
-    width: 72%;
+    width: 74%;
     aspect-ratio: 1.04;
     clip-path: polygon(50% 0, 79% 15%, 91% 41%, 100% 82%, 77% 97%, 50% 91%, 23% 97%, 0 82%, 9% 41%, 21% 15%);
     background:
-        linear-gradient(128deg, transparent 17%, #c2d7a62b 32%, transparent 45%),
-        conic-gradient(from 0deg at 50% 52%, #658662, #283e29, #0b140f, #1c3022, #537454, #658662);
+        linear-gradient(128deg, transparent 17%, #a2d5b244 29%, transparent 47%),
+        conic-gradient(from 0deg at 50% 52%, #3f8163, #19352a, #07120f, #173329, #568d71, #3f8163);
 }
 .doom-mask {
     position: relative;
@@ -245,15 +274,15 @@
     aspect-ratio: .83;
     clip-path: polygon(50% 0, 85% 16%, 100% 39%, 88% 77%, 66% 96%, 34% 96%, 12% 77%, 0 39%, 15% 16%);
     background:
-        linear-gradient(108deg, #131c18 0%, transparent 24%, #eff4eb59 36%, transparent 46%),
-        linear-gradient(90deg, #637069, #bfcbbf 37%, #dce4db 50%, #68766d 51%, #adb9ac 74%, #303f35);
-    filter: contrast(1.15);
+        linear-gradient(108deg, #111f1a 0%, transparent 23%, #f2fff475 36%, transparent 46%),
+        linear-gradient(90deg, #586a65, #c8d9d4 37%, #e0eee9 50%, #657b72 51%, #a6beb4 74%, #344842);
+    filter: contrast(1.12);
 }
 .doom-mask::before, .doom-mask::after {content: ""; position: absolute; inset-inline: 10%;}
 .doom-mask::before {
     top: 27%;
     height: 33%;
-    background: #111915;
+    background: #081510;
     clip-path: polygon(0 0, 50% 22%, 100% 0, 89% 56%, 66% 65%, 50% 100%, 34% 65%, 11% 56%);
 }
 .doom-mask::after {
@@ -261,7 +290,7 @@
     bottom: 14%;
     height: 20%;
     clip-path: polygon(6% 0, 94% 0, 100% 20%, 88% 100%, 12% 100%, 0 20%);
-    background: repeating-linear-gradient(90deg, #26332c 0 13%, #909e90 13% 20%);
+    background: repeating-linear-gradient(90deg, #1a3028 0 13%, #90aca0 13% 20%);
 }
 
 .st-key-mode_picker, .st-key-check_actions {
@@ -497,13 +526,35 @@
     overflow-wrap: anywhere;
 }
 
-:root:has(.doom-banner) .st-key-upload_database_card {--card-glow: #a6cf7324;}
-:root:has(.doom-banner) .st-key-upload_files_card {--card-glow: #89b9a41c;}
+:root:has(.doom-banner) .st-key-upload_database_card {--card-glow: #62dba71e;}
+:root:has(.doom-banner) .st-key-upload_files_card {--card-glow: #8fc7b51c;}
 :root:has(.doom-banner) .upload-card-heading span {
     border-color: var(--widget-line);
     background: var(--selection-fill);
 }
-:root:has(.doom-banner) [data-testid="stBaseButton-primary"] {box-shadow: none;}
+:root:has(.doom-banner) [data-testid="stBaseButton-primary"]:not(:disabled) {
+    color: #092218;
+    box-shadow: 0 .35rem 1rem -.55rem #66dfa99c;
+}
+:root:has(.doom-banner) :is([data-testid="stBaseButton-primary"], [data-testid="stBaseButton-secondary"]):focus-visible {
+    box-shadow: none;
+}
+:root:has(.doom-banner) .st-key-theme_controls [data-testid="stBaseButton-secondary"] {
+    background: var(--inset);
+    border-color: var(--line);
+}
+:root:has(.doom-banner) [data-testid="stFileUploaderDropzoneInstructions"] svg {color: #93b7aa;}
+:root:has(.doom-banner) .st-key-mode_picker [role="radiogroup"] label:has(input:checked) > div:first-child {
+    background-color: var(--gold);
+    border-color: var(--gold);
+}
+:root:has(.doom-banner) [data-baseweb="tab"][aria-selected="true"] {color: var(--gold-light);}
+:root:has(.doom-banner) [data-baseweb="tab-highlight"] {background-color: var(--gold);}
+:root:has(.doom-banner) .result-status.pass {background: #152f25; border-color: #3c765e;}
+:root:has(.doom-banner) .result-status.review {color: #f3ca89; background: #332b1e; border-color: #6b5433;}
+:root:has(.doom-banner) .st-key-result_metrics [data-testid="stColumn"]:first-child [data-testid="stMetric"] {
+    border-top-color: #73988a;
+}
 :root:has(.doom-banner) [data-baseweb="select"] > div,
 :root:has(.doom-banner) [data-baseweb="input"] {
     background: var(--inset);
@@ -528,8 +579,17 @@
     .new-year-fireworks {inset: 42% 0 0;}
     .new-year-motion-control {right: .7rem; bottom: .7rem;}
     .new-year-banner {padding-bottom: 3.35rem;}
-    .doom-banner {gap: .7rem; background-position: center bottom;}
-    .doom-crest {width: 9.5rem;}
+    .doom-banner {
+        grid-template-columns: minmax(0, 1fr) auto;
+        min-height: 12rem;
+        gap: .55rem;
+        padding: 1.15rem 1rem;
+    }
+    .doom-art {width: 100%; object-position: right 28%;}
+    .doom-banner::after {background: linear-gradient(90deg, #0c1b16 3%, #0c1b16e6 38%, #0c1b1633 100%);}
+    .doom-banner .checker-banner-title h1 {font-size: clamp(2rem, 7vw, 2.8rem);}
+    .doom-banner .checker-banner-description {font-size: .9rem;}
+    .doom-crest {width: clamp(4.65rem, 20vw, 8.25rem);}
     .new-year-year {font-size: clamp(4.45rem, 14vw, 6rem);}
     .st-key-mode_picker, .st-key-check_actions {padding: .55rem .65rem;}
     .st-key-mode_picker [data-testid="stRadio"] {gap: .4rem;}

@@ -599,7 +599,9 @@ def render_banner():
     if doom_theme:
         theme = "doom"
         theme_name = '<p class="doom-theme-name">Marvel <strong>Doom</strong></p>'
-        artwork = """
+        fortress = b64encode((APP_DIR / "assets" / "doom-fortress.webp").read_bytes()).decode("ascii")
+        artwork = f"""
+        <img class="doom-art" src="data:image/webp;base64,{fortress}" alt="">
         <div class="doom-crest" aria-hidden="true">
             <div class="doom-hood"><div class="doom-mask"></div></div>
         </div>

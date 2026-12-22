@@ -33,7 +33,12 @@ if _engine_refreshed or getattr(_web_checker, "AUTO_DETECTION_VERSION", 0) < 40:
     importlib.reload(_cms_checker)
     importlib.reload(_web_checker)
 
-from checker import ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database, is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast, is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair, is_salad_endo_pair, is_salad_ml_database, phone_column, suggest_manual_mappings
+from checker import (
+    ColumnMapping, Options, balance_viber_database_fields, find_header, is_cimb_database,
+    is_customer_name_column, is_datagrid_balance_viber_blast, is_datagrid_pl_viber_blast,
+    is_datagrid_salad_email_blast, is_datagrid_viber_blast, is_hsbc_mobile_pair,
+    is_mbtc_woff_email_pair, is_salad_endo_pair, is_salad_ml_database, phone_column, suggest_manual_mappings,
+)
 from web_checker import (AUTOMATIC_OPTIONS, AUTO_DETECTION_VERSION, PreparedCheck, PreparedUpload, Upload,
                          UploadedSource, WorkbookUnlockError, configuration_signature, excel_password_required,
                          inspect_upload, prepare_cms_files, prepare_uploaded_check,
@@ -264,8 +269,9 @@ def render_file_details(result, run, index):
             st.caption(f"{lookup_label} was checked against {result.database_match_column}. Other columns are not checked.")
         else:
             st.caption("Results cover the compared fields. Unmapped campaign fields are not checked.")
-            for header, reason in result.unchecked_reasons.items():
-                st.caption(f"{header}: {reason}.")
+            if not is_mbtc_woff_email_pair(result.headers, result.database_headers):
+                for header, reason in result.unchecked_reasons.items():
+                    st.caption(f"{header}: {reason}.")
             if any(is_customer_name_column(item.file_column) or is_customer_name_column(item.database_column)
                    for item in result.mappings):
                 st.caption("Question marks are ignored when comparing customer names. Original names are kept in the report.")

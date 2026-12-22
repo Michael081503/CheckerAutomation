@@ -12,6 +12,7 @@ streamlit_ui.css
 assets/
     doom-fortress.webp
     new-year-2027-fireworks.webp
+    thor-odinforce.webp
 web_checker.py
 checker.py
 auto_match.py

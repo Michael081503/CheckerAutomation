@@ -199,6 +199,7 @@
     grid-template-columns: minmax(0, 1fr) minmax(7rem, 45%);
     min-height: clamp(13rem, 17vw, 16rem);
     padding-block: clamp(1.25rem, 2.1vw, 2.2rem);
+    padding-bottom: max(2.55rem, 2.1vw);
     border-color: #486c5f;
     background: #0b1914;
     box-shadow: 0 1.4rem 3.2rem -2rem #020806;
@@ -221,6 +222,7 @@
     box-shadow: inset 0 1px #bdebd644;
     pointer-events: none;
 }
+.doom-banner .checker-banner-title {position: relative; z-index: 1;}
 .doom-banner .checker-banner-title h1 {color: var(--foreground);}
 .doom-banner .doom-theme-name {
     display: flex;
@@ -238,12 +240,19 @@
     height: 1px;
     background: currentColor;
 }
+.doom-cast {
+    display: grid;
+    grid-template-columns: minmax(0, .8fr) minmax(0, 1fr);
+    align-items: center;
+    gap: clamp(.3rem, 1.5vw, 1.4rem);
+    min-width: 0;
+}
 .doom-crest {
     position: relative;
     display: grid;
     place-items: center;
     justify-self: center;
-    width: clamp(8.2rem, 14vw, 12rem);
+    width: min(100%, 11rem);
     aspect-ratio: 1.12;
     background: radial-gradient(ellipse, #10271fe8, #1f4c3950 48%, transparent 72%);
 }
@@ -291,6 +300,89 @@
     height: 20%;
     clip-path: polygon(6% 0, 94% 0, 100% 20%, 88% 100%, 12% 100%, 0 20%);
     background: repeating-linear-gradient(90deg, #1a3028 0 13%, #90aca0 13% 20%);
+}
+.odinforce-scene {
+    position: relative;
+    isolation: isolate;
+    min-width: 0;
+    height: clamp(9rem, 14vw, 12.9rem);
+}
+.thor-portrait {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    mask-image: linear-gradient(#000 80%, transparent 100%);
+    animation: odinforce-drift 8s ease-in-out infinite;
+}
+.odinforce-aura {
+    position: absolute;
+    inset: -10% -8%;
+    z-index: -1;
+    background: radial-gradient(ellipse at 50% 48%, #f4c16b72 6%, #d98a3e3d 38%, transparent 68%);
+    opacity: .48;
+    animation: odinforce-pulse 9s ease-in-out -2s infinite;
+}
+.odinforce-bolt {
+    position: absolute;
+    z-index: -1;
+    top: 4%;
+    left: 3%;
+    width: 24%;
+    height: 83%;
+    background: linear-gradient(165deg, #fff0cc22, #fff0cc 39%, #eaa959b8 66%, transparent 92%);
+    clip-path: polygon(53% 0, 60% 0, 30% 35%, 72% 41%, 47% 64%, 77% 68%, 47% 100%,
+                       65% 72%, 36% 67%, 61% 44%, 19% 38%);
+    opacity: .23;
+    animation: odinforce-arc 9s ease-in-out -2s infinite;
+}
+.odinforce-bolt + .odinforce-bolt {
+    top: 8%;
+    right: 1%;
+    left: auto;
+    rotate: 11deg;
+    scale: -1 1;
+    animation-delay: -5s;
+}
+@keyframes odinforce-drift {
+    0%, 100% {transform: translateY(0);}
+    50% {transform: translateY(-.28rem);}
+}
+@keyframes odinforce-pulse {
+    0%, 100% {opacity: .34; transform: scale(.96);}
+    42% {opacity: .82; transform: scale(1.08);}
+}
+@keyframes odinforce-arc {
+    0%, 100% {opacity: .18;}
+    38% {opacity: .65;}
+    72% {opacity: .28;}
+}
+.doom-motion-control {
+    position: absolute;
+    z-index: 2;
+    right: .8rem;
+    bottom: .65rem;
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    min-height: 2rem;
+    padding: .32rem .64rem;
+    border: 1px solid var(--widget-line);
+    border-radius: 2rem;
+    background: #0b1512ed;
+    color: var(--foreground);
+    font-size: .78rem;
+    cursor: pointer;
+}
+.doom-motion-control:hover {border-color: var(--gold);}
+.doom-motion-control:has(input:focus-visible) {outline: 2px solid var(--gold-light); outline-offset: 3px;}
+.doom-motion-control input {margin: 0; accent-color: var(--gold); cursor: inherit;}
+.doom-banner:has(.doom-motion-control input:checked) :is(.thor-portrait, .odinforce-aura, .odinforce-bolt) {
+    animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+    .doom-motion-control {display: none;}
+    .thor-portrait, .odinforce-aura, .odinforce-bolt {animation: none;}
 }
 
 .st-key-mode_picker, .st-key-check_actions {
@@ -580,16 +672,30 @@
     .new-year-motion-control {right: .7rem; bottom: .7rem;}
     .new-year-banner {padding-bottom: 3.35rem;}
     .doom-banner {
-        grid-template-columns: minmax(0, 1fr) auto;
-        min-height: 12rem;
-        gap: .55rem;
-        padding: 1.15rem 1rem;
+        grid-template-columns: minmax(0, 1fr);
+        min-height: 12.4rem;
+        padding: 1.15rem 1rem 2.6rem;
     }
     .doom-art {width: 100%; object-position: right 28%;}
     .doom-banner::after {background: linear-gradient(90deg, #0c1b16 3%, #0c1b16e6 38%, #0c1b1633 100%);}
+    .doom-banner .checker-banner-title {max-width: 54%;}
     .doom-banner .checker-banner-title h1 {font-size: clamp(2rem, 7vw, 2.8rem);}
     .doom-banner .checker-banner-description {font-size: .9rem;}
-    .doom-crest {width: clamp(4.65rem, 20vw, 8.25rem);}
+    .doom-cast {
+        position: absolute;
+        inset: .55rem .45rem 1.85rem auto;
+        display: block;
+        width: min(42%, 12rem);
+    }
+    .doom-crest {
+        position: absolute;
+        bottom: .6rem;
+        left: .25rem;
+        z-index: 1;
+        width: clamp(3rem, 13vw, 5rem);
+    }
+    .odinforce-scene {height: 100%;}
+    .doom-motion-control {right: .65rem; bottom: .55rem;}
     .new-year-year {font-size: clamp(4.45rem, 14vw, 6rem);}
     .st-key-mode_picker, .st-key-check_actions {padding: .55rem .65rem;}
     .st-key-mode_picker [data-testid="stRadio"] {gap: .4rem;}

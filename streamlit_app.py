@@ -600,11 +600,21 @@ def render_banner():
         theme = "doom"
         theme_name = '<p class="doom-theme-name">Marvel <strong>Doom</strong></p>'
         fortress = b64encode((APP_DIR / "assets" / "doom-fortress.webp").read_bytes()).decode("ascii")
+        thor = b64encode((APP_DIR / "assets" / "thor-odinforce.webp").read_bytes()).decode("ascii")
         artwork = f"""
         <img class="doom-art" src="data:image/webp;base64,{fortress}" alt="">
-        <div class="doom-crest" aria-hidden="true">
-            <div class="doom-hood"><div class="doom-mask"></div></div>
+        <div class="doom-cast">
+            <div class="doom-crest" aria-hidden="true">
+                <div class="doom-hood"><div class="doom-mask"></div></div>
+            </div>
+            <div class="odinforce-scene">
+                <div class="odinforce-aura" aria-hidden="true"></div>
+                <span class="odinforce-bolt" aria-hidden="true"></span>
+                <span class="odinforce-bolt" aria-hidden="true"></span>
+                <img class="thor-portrait" src="data:image/webp;base64,{thor}" alt="Thor channeling the Odinforce">
+            </div>
         </div>
+        <label class="doom-motion-control"><input type="checkbox">Pause animation</label>
         """
     else:
         theme = "new-year"
